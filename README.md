@@ -1,0 +1,102 @@
+# PaneShift
+
+A portable Windows 11 x64 window manager written in Rust with native Win32 controls. Run `dist\PaneShift.exe`; no installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required. The executable contains a static CRT and a PerMonitorV2 DPI manifest.
+
+First launch opens Settings. Later launches run quietly in the notification area; launching again opens the existing instance's settings. Left-click the tray icon for Settings, or right-click for Settings, Start at login, and Exit. Closing Settings keeps hotkeys active. `--settings` explicitly opens Settings.
+
+## Install and uninstall
+
+Installation is optional; you can keep running the portable executable directly. The scripts work in Windows PowerShell 5.1 or PowerShell 7 and install for the current user without administrator rights. Exit PaneShift using its tray menu before installing, updating, or uninstalling.
+
+From the repository root, after building (or using the existing `dist\PaneShift.exe`):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+For a downloaded portable ZIP, extract the entire archive, open PowerShell in the extracted folder, and run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+The installer copies the executable, README, and uninstaller to `%LOCALAPPDATA%\Programs\PaneShift` and creates a **PaneShift** Start menu shortcut. Launch it from the Start menu. Run the installer again from a newer build or extracted release to update. Existing settings and login startup preferences are preserved; if startup pointed to a portable copy, open the installed app's Settings and refresh **Start at login**. Installation does not enable startup or launch the app automatically. `-ExecutionPolicy Bypass` applies only to that PowerShell process.
+
+To uninstall from any PowerShell directory:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\PaneShift\uninstall.ps1"
+```
+
+You can also run `.\scripts\uninstall.ps1` from the repository or `.\uninstall.ps1` from the extracted ZIP. Uninstall removes the installed files, its Start menu shortcut, and the PaneShift login entry if it points to the installed executable. Other files in the installation folder and portable copies are left alone. Settings remain in `%APPDATA%\PaneShift`; delete that folder manually after exiting PaneShift if you want to remove your preferences too.
+
+## Shortcuts
+
+Activate a resizable or borderless application window, then press:
+
+| Action | Default shortcut |
+| --- | --- |
+| Left / right / top / bottom half | Ctrl+Alt+corresponding arrow |
+| Center / maximize | Ctrl+Alt+C / Ctrl+Alt+M |
+| Fill width / fill height | Ctrl+Alt+H / Ctrl+Alt+V |
+| Undo last successful change to this window | Ctrl+Alt+Z |
+| Previous / next monitor | Ctrl+Alt+PageUp / Ctrl+Alt+PageDown |
+| Four quarters, three thirds, left/right two-thirds | Unassigned |
+
+Settings lists every command, its shortcut, and its registration status. Select a row, type a shortcut such as `Ctrl+Alt+Left` or `Win+Shift+F2`, then choose **Set shortcut**. **Clear** removes the binding. Supported keys include letters, digits, arrows, PageUp/PageDown, Home/End, Insert/Delete, Space, and F1–F24. At least one modifier is required. Windows reserves some combinations; conflicts are reported independently and working bindings stay active. **Retry registration** retries unavailable shortcuts. **Restore defaults** resets shortcuts while retaining your startup preference.
+
+Registered shortcuts also use a keyboard hook so they work in games that consume ordinary Windows hotkey delivery. A matching shortcut is consumed once per key press; other keys pass through. No keystrokes are recorded. If Windows cannot install the hook, Settings reports the failure and ordinary hotkeys remain available.
+
+## Placement and undo
+
+Halves, quarters and thirds align visible borders to the current monitor's taskbar-adjusted work area. Center keeps the restored size, shrinking only to fit. Fill width preserves height and vertical position; fill height preserves width and horizontal position, even if that axis extends off-screen. Maximized windows are restored before placement. A monitor transfer keeps proportional position/size and retains maximization; monitor order is left-to-right, then top-to-bottom, with wraparound.
+
+Borderless application windows are supported, including ones that cover the entire monitor. Center keeps their current size, shrinking to the taskbar-adjusted work area if necessary; it does not change the game's resolution or display-mode settings. Games may enforce their own placement or intercept shortcuts, and exclusive fullscreen behavior is not guaranteed.
+
+Dialogs, owned/tool windows, desktop/taskbars, this utility, cloaked windows, and fixed-size framed windows are excluded. Application minimum sizes, custom frames, delayed layout, and DPI behavior can prevent exact placement. The utility makes one placement attempt, verifies the resulting visible rectangle, and reports constraints through Settings and a brief tray notification. Windows can suppress notifications; the last status remains in Settings. A constrained attempt can partially move/resize a window, but preserves the prior undo entry. Access-denied errors are described as such without assuming all failures are elevation-related.
+
+Undo is per window, lives only for this run, and is consumed after successful restoration. No-ops and failures preserve the previous entry. Window identity is checked using its handle, process/thread IDs, and a window-lifetime property. If the saved monitor disappears or its work area changes, restoration maps into an available work area. Windows that close lose their snapshot; this utility does not recreate applications.
+
+## Settings and login
+
+Settings are versioned JSON at `%APPDATA%\PaneShift\settings.json`, written through a flushed temporary file and an atomic replacement. Unsupported or malformed files are left untouched. Settings opens with a recovery message; **Restore defaults** preserves the original in a timestamped `settings.preserved-….json` before writing defaults. While recovery is pending, edits are blocked so the original remains recoverable. Defaults apply temporarily to hotkeys.
+
+**Start at login** is off initially. Enabling it writes a quoted absolute executable path to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PaneShift`. There is no scheduled task or service. If you move the executable, open it at the new location and refresh Start at login. Disable startup before deleting the executable. The registry's current entry determines the checkbox state; a stale path is reported in Settings. Settings files can be deleted manually after exiting if you want a fresh setup.
+
+## Build and verify
+
+Install Rust's `x86_64-pc-windows-msvc` toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. This build was verified with Rust 1.98.1, MSVC 14.51, and SDK 10.0.26100.0. Dependencies are pinned by `Cargo.lock`.
+
+From PowerShell at the repository root:
+
+```powershell
+# Optional: use the project-local toolchain, if present.
+. .\scripts\dev-env.ps1
+.\scripts\build.ps1
+```
+
+The build script runs formatting, Clippy with warnings denied, unit tests, and an optimized release build; it copies the executables and documentation to `dist`. Standard `cargo build --release --locked` also works. `.cargo/config.toml` selects x64 MSVC and static CRT; `build.rs` embeds `app.manifest`.
+
+Run `.\scripts\package.ps1` after building to create `dist\PaneShift-portable.zip` and `dist\PaneShift-source.zip`. The portable archive includes `install.ps1` and `uninstall.ps1`. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests; the project-local toolchain and build cache are excluded.
+
+For desktop tests, exit any running manager, build release, and run:
+
+```powershell
+cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
+```
+
+These tests briefly create and move their own windows, start a release instance with isolated settings under `target/smoke-appdata`, and send a test shortcut. They leave login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
+
+## Source layout
+
+- `src/model.rs`: pure geometry, commands, monitor ordering, undo storage.
+- `src/settings.rs`: shortcut parsing, schema validation, persistence and recovery.
+- `src/win/windows.rs`: eligibility, DWM borders/DPI, placement, window identity and undo.
+- `src/win/app.rs`: message loop, singleton, hotkeys, tray, native settings, startup registry entry.
+- `src/win/keyboard.rs`: dedicated keyboard-hook thread, registered-chord matching and repeat suppression.
+- `src/win/smoke.rs`: opt-in desktop acceptance and measurement harness.
+- `src/bin/native_probe.rs`: standalone native test window.
+
+Production idle behavior is driven by `GetMessageW`, `RegisterHotKey(MOD_NOREPEAT)`, and a low-level keyboard hook. The hook only posts commands; placement runs on the application thread. It has no polling timer, telemetry, automatic updates, automatic tiling, or network functionality. All raw Win32 operations are isolated under `src/win` apart from the standalone native probe.
+
+Implementation references: Microsoft's [windows-rs bindings](https://github.com/microsoft/windows-rs), [WINDOWPLACEMENT coordinate rules](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement), [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey), and [LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc).
