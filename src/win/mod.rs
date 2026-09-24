@@ -3,6 +3,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 mod app;
 mod keyboard;
+mod logs;
 #[cfg(test)]
 mod smoke;
 mod windows;

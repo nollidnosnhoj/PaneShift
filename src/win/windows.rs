@@ -1,4 +1,5 @@
 use super::{error, wide};
+use crate::logging::Level;
 use crate::model::{
     Command, Monitor, Rect, UndoStore, adjacent_monitor, order_monitors, placement, transfer,
 };
@@ -14,6 +15,38 @@ use windows_sys::Win32::{
 };
 
 const IDENTITY: &str = "PaneShift.WindowIdentity.1";
+#[derive(Debug)]
+pub(super) struct Failure {
+    pub message: String,
+    pub level: Level,
+}
+impl Failure {
+    fn skipped(message: &str) -> Self {
+        Self {
+            message: message.into(),
+            level: Level::Info,
+        }
+    }
+    fn constrained(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            level: Level::Warn,
+        }
+    }
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            level: Level::Error,
+        }
+    }
+}
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
 #[derive(Clone)]
 pub(super) struct Snapshot {
     hwnd: HWND,
@@ -128,9 +161,9 @@ unsafe fn window_placement(hwnd: HWND) -> Result<WINDOWPLACEMENT, String> {
         Ok(p)
     }
 }
-unsafe fn eligible(hwnd: HWND, own_pid: u32) -> Result<(), String> {
+unsafe fn eligible(hwnd: HWND, own_pid: u32) -> Result<(), Failure> {
     if hwnd.is_null() || IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-        return Err("No eligible foreground window".into());
+        return Err(Failure::skipped("No eligible foreground window"));
     }
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, &mut pid);
@@ -152,7 +185,9 @@ unsafe fn eligible(hwnd: HWND, own_pid: u32) -> Result<(), String> {
             "#32770" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
         )
     {
-        return Err("Skipped: select a resizable or borderless application window".into());
+        return Err(Failure::skipped(
+            "Skipped: select a resizable or borderless application window",
+        ));
     }
     let mut cloaked = 0u32;
     if DwmGetWindowAttribute(
@@ -163,7 +198,7 @@ unsafe fn eligible(hwnd: HWND, own_pid: u32) -> Result<(), String> {
     ) >= 0
         && cloaked != 0
     {
-        return Err("Skipped a cloaked window".into());
+        return Err(Failure::skipped("Skipped a cloaked window"));
     }
     // Monitor-sized bounds also describe ordinary borderless game windows.
     // Let placement verification report whether the application accepts the move.
@@ -178,7 +213,7 @@ unsafe fn eligible(hwnd: HWND, own_pid: u32) -> Result<(), String> {
         &mut result,
     ) == 0
     {
-        return Err(error("Window is not responding"));
+        return Err(error("Window is not responding").into());
     }
     Ok(())
 }
@@ -190,7 +225,7 @@ unsafe fn same(s: &Snapshot) -> bool {
         && tid == s.tid
         && GetPropW(s.hwnd, wide(IDENTITY).as_ptr()) as usize == s.token
 }
-unsafe fn place_visible(hwnd: HWND, target: Rect) -> Result<(), String> {
+unsafe fn place_visible(hwnd: HWND, target: Rect) -> Result<(), Failure> {
     let raw = outer(hwnd)?;
     let frame = visible(hwnd)?;
     // Predict invisible borders at the destination DPI before the single move.
@@ -228,15 +263,15 @@ unsafe fn place_visible(hwnd: HWND, target: Rect) -> Result<(), String> {
     let h = target.h + top + bottom;
     SetLastError(0);
     if SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) == 0 {
-        return Err(error("Place window"));
+        return Err(error("Place window").into());
     }
     let _ = DwmFlush();
     let actual = visible(hwnd)?;
     if actual != target {
-        return Err(format!(
+        return Err(Failure::constrained(format!(
             "Application constrained placement (requested {},{} {}×{}, received {},{} {}×{}).",
             target.x, target.y, target.w, target.h, actual.x, actual.y, actual.w, actual.h
-        ));
+        )));
     }
     Ok(())
 }
@@ -277,10 +312,7 @@ impl Manager {
             monitor: m.clone(),
         })
     }
-    pub fn execute(&mut self, cmd: Command) -> Result<String, String> {
-        self.execute_target(cmd, unsafe { GetForegroundWindow() })
-    }
-    pub fn execute_target(&mut self, cmd: Command, hwnd: HWND) -> Result<String, String> {
+    pub fn execute_target(&mut self, cmd: Command, hwnd: HWND) -> Result<String, Failure> {
         unsafe { self.execute_on(cmd, hwnd, GetCurrentProcessId()) }
     }
     unsafe fn execute_on(
@@ -288,7 +320,7 @@ impl Manager {
         cmd: Command,
         hwnd: HWND,
         own_pid: u32,
-    ) -> Result<String, String> {
+    ) -> Result<String, Failure> {
         self.undo.retain(|_, s| same(s));
         eligible(hwnd, own_pid)?;
         let items = monitors()?;
@@ -303,7 +335,7 @@ impl Manager {
             }
             ShowWindow(hwnd, SW_MAXIMIZE);
             if IsZoomed(hwnd) == 0 {
-                return Err("Application did not maximize".into());
+                return Err(Failure::constrained("Application did not maximize"));
             }
         } else {
             let moving = matches!(cmd, Command::PreviousMonitor | Command::NextMonitor);
@@ -314,7 +346,7 @@ impl Manager {
                 ShowWindow(hwnd, SW_RESTORE);
                 let _ = DwmFlush();
                 if IsZoomed(hwnd) != 0 {
-                    return Err("Application did not restore".into());
+                    return Err(Failure::constrained("Application did not restore"));
                 }
             }
             let frame = visible(hwnd)?;
@@ -335,26 +367,32 @@ impl Manager {
             if moving && before.maximized {
                 ShowWindow(hwnd, SW_MAXIMIZE);
                 if IsZoomed(hwnd) == 0 {
-                    return Err("Application did not retain maximized state".into());
+                    return Err(Failure::constrained(
+                        "Application did not retain maximized state",
+                    ));
                 }
             }
             placed?;
             if moving && monitor_for(hwnd, &items)? != dest {
-                return Err("Application did not move to the requested monitor".into());
+                return Err(Failure::constrained(
+                    "Application did not move to the requested monitor",
+                ));
             }
         }
         self.undo.remember(hwnd as usize, before, true);
         Ok(format!("{} applied", cmd.label()))
     }
-    unsafe fn restore(&mut self, hwnd: HWND, items: &[Monitor]) -> Result<String, String> {
+    unsafe fn restore(&mut self, hwnd: HWND, items: &[Monitor]) -> Result<String, Failure> {
         let snapshot = self
             .undo
             .get(hwnd as usize)
             .cloned()
-            .ok_or("No undo snapshot for this window")?;
+            .ok_or_else(|| Failure::skipped("No undo snapshot for this window"))?;
         if !same(&snapshot) {
             self.undo.consume(hwnd as usize);
-            return Err("Window identity changed; undo discarded".into());
+            return Err(Failure::constrained(
+                "Window identity changed; undo discarded",
+            ));
         }
         let dest = items
             .iter()
@@ -381,13 +419,15 @@ impl Manager {
             bottom: y + normal.h,
         };
         if SetWindowPlacement(hwnd, &p) == 0 {
-            return Err(error("Restore window"));
+            return Err(error("Restore window").into());
         }
         let _ = DwmFlush();
         if (IsZoomed(hwnd) != 0) != snapshot.maximized
             || (!snapshot.maximized && outer(hwnd)? != normal)
         {
-            return Err("Application constrained undo; snapshot retained".into());
+            return Err(Failure::constrained(
+                "Application constrained undo; snapshot retained",
+            ));
         }
         self.undo.consume(hwnd as usize);
         RemovePropW(hwnd, wide(IDENTITY).as_ptr());
@@ -521,10 +561,22 @@ pub(crate) mod native_tests {
             manager.execute_on(Command::Center, hwnd, 0).unwrap();
             manager.execute_on(Command::Undo, hwnd, 0).unwrap();
             assert_eq!(outer(hwnd).unwrap(), initial);
-            assert!(manager.execute_on(Command::Undo, hwnd, 0).is_err());
+            assert_eq!(
+                manager
+                    .execute_on(Command::Undo, hwnd, 0)
+                    .unwrap_err()
+                    .level,
+                Level::Info
+            );
             manager.execute_on(Command::Center, hwnd, 0).unwrap();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
-            assert!(manager.execute_on(Command::Left, hwnd, 0).is_err());
+            assert_eq!(
+                manager
+                    .execute_on(Command::Left, hwnd, 0)
+                    .unwrap_err()
+                    .level,
+                Level::Warn
+            );
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             manager.execute_on(Command::Undo, hwnd, 0).unwrap();
             assert_eq!(

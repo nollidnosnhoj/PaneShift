@@ -1,10 +1,11 @@
 use super::{
     error,
     keyboard::{self, KeyboardHook},
-    wide,
+    logs, wide,
     windows::Manager,
 };
 use crate::{
+    logging::{Category, Level, Logger},
     model::Command,
     settings::{self, Hotkey, Settings},
 };
@@ -14,6 +15,9 @@ use std::{
     mem::{size_of, zeroed},
     path::PathBuf,
     ptr::{null, null_mut},
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -39,6 +43,11 @@ const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "PaneShift";
 thread_local! {static APP:RefCell<Option<App>>=const {RefCell::new(None)};}
 struct App {
+    logger: Rc<RefCell<Logger>>,
+    viewer: logs::Viewer,
+    logs_page: bool,
+    logs_pending: bool,
+    log_warning_sent: bool,
     hwnd: HWND,
     settings_hwnd: HWND,
     config: Settings,
@@ -162,6 +171,59 @@ unsafe fn set_startup(enabled: bool) -> Result<(), String> {
     }
 }
 impl App {
+    unsafe fn log(&mut self, level: Level, category: Category, message: &str) {
+        self.logger.borrow_mut().record(level, category, message);
+        if !self.logs_pending {
+            self.logs_pending = PostMessageW(self.hwnd, logs::UPDATE, 0, 0) != 0;
+        }
+    }
+    unsafe fn refresh_logs(&mut self) {
+        self.logs_pending = false;
+        self.logger.borrow_mut().poll();
+        let failure = self.logger.borrow().failure.clone();
+        if let Some(failure) = failure
+            && !self.log_warning_sent
+        {
+            self.log_warning_sent = true;
+            self.balloon(&failure);
+        }
+        if !self.settings_hwnd.is_null()
+            && self.logs_page
+            && IsWindowVisible(self.settings_hwnd) != 0
+        {
+            self.viewer
+                .refresh(self.settings_hwnd, &self.logger.borrow());
+        }
+    }
+    unsafe fn select_page(&mut self) {
+        self.logs_page = SendMessageW(
+            GetDlgItem(self.settings_hwnd, logs::TABS as i32),
+            TCM_GETCURSEL,
+            0,
+            0,
+        ) == 1;
+        for id in [
+            110, LIST, 111, EDIT, APPLY, CLEAR, STARTUP, DEFAULTS, RETRY, STATUS, 112,
+        ] {
+            ShowWindow(
+                GetDlgItem(self.settings_hwnd, id as i32),
+                if self.logs_page { SW_HIDE } else { SW_SHOW },
+            );
+        }
+        for id in [
+            logs::TEXT,
+            logs::COPY,
+            logs::FOLDER,
+            logs::DIAGNOSTIC,
+            logs::HEALTH,
+        ] {
+            ShowWindow(
+                GetDlgItem(self.settings_hwnd, id as i32),
+                if self.logs_page { SW_SHOW } else { SW_HIDE },
+            );
+        }
+        self.refresh_logs();
+    }
     unsafe fn icon_data(&self) -> NOTIFYICONDATAW {
         let mut data: NOTIFYICONDATAW = zeroed();
         data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -177,6 +239,7 @@ impl App {
         copy_text(&mut data.szTip, "PaneShift");
         if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
             self.status = "Could not add tray icon; reopen the executable for settings.".into();
+            self.log(Level::Warn, Category::Tray, "Could not add tray icon");
         }
     }
     unsafe fn report(&mut self, message: &str, notify: bool) {
@@ -185,13 +248,16 @@ impl App {
             set_text(GetDlgItem(self.settings_hwnd, STATUS as i32), message);
         }
         if notify {
-            let mut data = self.icon_data();
-            data.uFlags = NIF_INFO;
-            data.dwInfoFlags = NIIF_INFO;
-            copy_text(&mut data.szInfoTitle, "PaneShift");
-            copy_text(&mut data.szInfo, message);
-            Shell_NotifyIconW(NIM_MODIFY, &data);
+            self.balloon(message);
         }
+    }
+    unsafe fn balloon(&self, message: &str) {
+        let mut data = self.icon_data();
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_INFO;
+        copy_text(&mut data.szInfoTitle, "PaneShift");
+        copy_text(&mut data.szInfo, message);
+        Shell_NotifyIconW(NIM_MODIFY, &data);
     }
     unsafe fn register(&mut self) {
         if let Some(keyboard) = &self.keyboard {
@@ -233,6 +299,14 @@ impl App {
             } else {
                 "Unassigned".into()
             };
+            if duplicates.contains(cmd) || (hotkey.is_some() && !self.registered.contains_key(cmd))
+            {
+                self.log(
+                    Level::Warn,
+                    Category::Shortcut,
+                    &format!("{}: {status}", cmd.label()),
+                );
+            }
             self.statuses.insert(*cmd, status);
         }
         if let Some(keyboard) = &self.keyboard {
@@ -329,6 +403,15 @@ impl App {
             ));
         }
         self.startup = enabled;
+        self.log(
+            Level::Info,
+            Category::Startup,
+            if enabled {
+                "Start at login enabled"
+            } else {
+                "Start at login disabled"
+            },
+        );
         self.sync_checkbox();
         self.report(
             if enabled {
@@ -380,6 +463,15 @@ impl App {
         self.persist(next)?;
         self.register();
         let status = self.statuses.get(&cmd).cloned().unwrap_or_default();
+        self.log(
+            Level::Info,
+            Category::Settings,
+            &format!(
+                "{} shortcut {}",
+                cmd.label(),
+                if clear { "cleared" } else { "updated" }
+            ),
+        );
         self.report(&format!("{}: {status}", cmd.label()), false);
         Ok(())
     }
@@ -396,6 +488,15 @@ impl App {
         settings::save(&self.path, &next)?;
         self.config = next;
         self.recovery = None;
+        self.log(
+            Level::Info,
+            Category::Settings,
+            if preserved.is_some() {
+                "Defaults restored; original settings preserved in recovery backup"
+            } else {
+                "Default shortcuts restored; startup preference retained"
+            },
+        );
         self.register();
         self.report(
             &preserved
@@ -426,10 +527,43 @@ impl App {
                 null(),
             );
             if self.settings_hwnd.is_null() {
+                self.log(
+                    Level::Error,
+                    Category::Settings,
+                    &error("Create settings window"),
+                );
                 self.report(&error("Create settings window"), true);
                 return;
             }
             for (id, class, label, style) in [
+                (
+                    logs::TABS,
+                    "SysTabControl32",
+                    "",
+                    WS_TABSTOP | WS_CLIPSIBLINGS,
+                ),
+                (
+                    logs::TEXT,
+                    "EDIT",
+                    "",
+                    WS_TABSTOP
+                        | WS_BORDER
+                        | WS_VSCROLL
+                        | WS_HSCROLL
+                        | ES_MULTILINE as u32
+                        | ES_READONLY as u32
+                        | ES_AUTOVSCROLL as u32
+                        | ES_AUTOHSCROLL as u32,
+                ),
+                (logs::COPY, "BUTTON", "Copy all", WS_TABSTOP),
+                (logs::FOLDER, "BUTTON", "Open log folder", WS_TABSTOP),
+                (
+                    logs::DIAGNOSTIC,
+                    "BUTTON",
+                    "Diagnostic logging (this run)",
+                    WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+                ),
+                (logs::HEALTH, "STATIC", "", 0),
                 (110, "STATIC", "Command  |  Shortcut  |  Registration", 0),
                 (
                     LIST,
@@ -482,13 +616,31 @@ impl App {
                     null(),
                 );
             }
+            let tab = GetDlgItem(self.settings_hwnd, logs::TABS as i32);
+            for (index, label) in ["Settings", "Logs"].iter().enumerate() {
+                let mut label = wide(label);
+                let item = TCITEMW {
+                    mask: TCIF_TEXT,
+                    pszText: label.as_mut_ptr(),
+                    ..zeroed()
+                };
+                SendMessageW(tab, TCM_INSERTITEMW, index, &item as *const _ as isize);
+            }
+            SendMessageW(
+                GetDlgItem(self.settings_hwnd, logs::TEXT as i32),
+                EM_SETLIMITTEXT,
+                32 * 1024 * 1024,
+                0,
+            );
             self.layout();
+            self.select_page();
             self.refresh_list();
             self.sync_checkbox();
             let message = self.recovery.clone().unwrap_or_else(|| self.status.clone());
             self.report(&message, false);
         }
         ShowWindow(self.settings_hwnd, SW_RESTORE);
+        self.refresh_logs();
         SetForegroundWindow(self.settings_hwnd);
     }
     unsafe fn layout(&mut self) {
@@ -517,11 +669,17 @@ impl App {
         GetClientRect(self.settings_hwnd, &mut area);
         let w = area.right;
         let h = area.bottom;
-        let list_h = (h - s(270)).max(s(150));
-        let y = s(42) + list_h;
+        let list_h = (h - s(310)).max(s(150));
+        let y = s(82) + list_h;
         for (id, x, y, cw, ch) in [
-            (110, s(16), s(12), w - s(32), s(24)),
-            (LIST, s(16), s(40), w - s(32), list_h),
+            (logs::TABS, s(16), s(8), w - s(32), s(32)),
+            (logs::TEXT, s(16), s(50), w - s(32), h - s(174)),
+            (logs::COPY, s(16), h - s(112), s(96), s(30)),
+            (logs::FOLDER, s(124), h - s(112), s(140), s(30)),
+            (logs::DIAGNOSTIC, s(280), h - s(112), w - s(296), s(30)),
+            (logs::HEALTH, s(16), h - s(72), w - s(32), s(64)),
+            (110, s(16), s(52), w - s(32), s(24)),
+            (LIST, s(16), s(80), w - s(32), list_h),
             (111, s(16), y + s(8), w - s(32), s(24)),
             (EDIT, s(16), y + s(36), w - s(268), s(30)),
             (APPLY, w - s(240), y + s(36), s(128), s(30)),
@@ -570,6 +728,11 @@ impl App {
             n if n == OPEN as usize => self.open_settings(),
             STARTUP => {
                 if let Err(e) = self.toggle_startup() {
+                    self.log(
+                        Level::Error,
+                        Category::Startup,
+                        "Start at login update failed; see Settings status",
+                    );
                     self.report(&e, true);
                 }
             }
@@ -607,20 +770,79 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         match message {
+            logs::UPDATE => {
+                app.refresh_logs();
+                0
+            }
+            WM_NOTIFY if hwnd == app.settings_hwnd => {
+                let notification = &*(l as *const NMHDR);
+                if notification.idFrom == logs::TABS && notification.code == TCN_SELCHANGE {
+                    app.select_page();
+                }
+                0
+            }
             OPEN => {
                 app.open_settings();
                 0
             }
             WM_HOTKEY | keyboard::COMMAND => {
                 if let Some(cmd) = w.checked_sub(1).and_then(|i| Command::ALL.get(i)) {
-                    let result = if message == keyboard::COMMAND {
-                        app.manager.execute_target(*cmd, l as HWND)
+                    let target = if message == keyboard::COMMAND {
+                        l as HWND
                     } else {
-                        app.manager.execute(*cmd)
+                        GetForegroundWindow()
                     };
+                    let diagnostic = app.logger.borrow().diagnostic;
+                    let start = Instant::now();
+                    if diagnostic {
+                        let mut pid = 0;
+                        let tid = GetWindowThreadProcessId(target, &mut pid);
+                        app.log(
+                            Level::Debug,
+                            Category::Command,
+                            &format!(
+                                "{} delivery={} hwnd={:#x} pid={pid} tid={tid} before={:?}",
+                                cmd.label(),
+                                if message == keyboard::COMMAND {
+                                    "hook"
+                                } else {
+                                    "WM_HOTKEY"
+                                },
+                                target as usize,
+                                super::windows::visible(target).ok()
+                            ),
+                        );
+                    }
+                    let result = app.manager.execute_target(*cmd, target);
                     match result {
-                        Ok(s) => app.report(&s, false),
-                        Err(e) => app.report(&e, true),
+                        Ok(s) => {
+                            app.log(
+                                Level::Info,
+                                Category::Command,
+                                &format!("{}: {s}", cmd.label()),
+                            );
+                            app.report(&s, false);
+                        }
+                        Err(e) => {
+                            app.log(
+                                e.level,
+                                Category::Command,
+                                &format!("{}: {}", cmd.label(), e.message),
+                            );
+                            app.report(&e.message, true);
+                        }
+                    }
+                    if diagnostic {
+                        app.log(
+                            Level::Debug,
+                            Category::Command,
+                            &format!(
+                                "{} completed in {:.3} ms; after={:?}",
+                                cmd.label(),
+                                start.elapsed().as_secs_f64() * 1000.0,
+                                super::windows::visible(target).ok()
+                            ),
+                        );
                     }
                 }
                 0
@@ -637,6 +859,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 let id = w & 0xffff;
                 let notification = (w >> 16) & 0xffff;
                 let result = match id {
+                    logs::COPY => {
+                        app.refresh_logs();
+                        logs::Viewer::copy_all(app.settings_hwnd);
+                        Ok(())
+                    }
+                    logs::FOLDER => logs::open_folder(app.settings_hwnd, &app.logger.borrow()),
+                    logs::DIAGNOSTIC => {
+                        let enabled = SendMessageW(
+                            GetDlgItem(app.settings_hwnd, logs::DIAGNOSTIC as i32),
+                            BM_GETCHECK,
+                            0,
+                            0,
+                        ) == BST_CHECKED as isize;
+                        app.logger.borrow_mut().diagnostic = enabled;
+                        app.log(
+                            Level::Info,
+                            Category::Logging,
+                            if enabled {
+                                "Diagnostic logging enabled for this run"
+                            } else {
+                                "Diagnostic logging disabled"
+                            },
+                        );
+                        Ok(())
+                    }
                     LIST if notification == LBN_SELCHANGE as usize => {
                         app.selection_changed();
                         Ok(())
@@ -647,6 +894,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     STARTUP => app.toggle_startup(),
                     RETRY => {
                         app.register();
+                        app.log(
+                            Level::Info,
+                            Category::Shortcut,
+                            "Shortcut registration refreshed",
+                        );
                         app.report("Shortcut registration refreshed.", false);
                         Ok(())
                     }
@@ -654,7 +906,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 };
                 if let Err(e) = result {
                     app.sync_checkbox();
+                    // Do not persist arbitrary parser input or recovery filenames.
+                    app.log(
+                        Level::Error,
+                        Category::Settings,
+                        &format!(
+                            "{} failed; see Settings status",
+                            match id {
+                                APPLY => "Set shortcut",
+                                CLEAR => "Clear shortcut",
+                                DEFAULTS => "Restore defaults",
+                                STARTUP => "Start at login update",
+                                logs::FOLDER => "Open log folder",
+                                _ => "Settings action",
+                            }
+                        ),
+                    );
                     app.report(&e, false);
+                    if id == logs::FOLDER {
+                        app.balloon(&e);
+                    }
                 }
                 0
             }
@@ -727,12 +998,56 @@ pub(crate) fn run() -> Result<(), String> {
                 Ok(())
             };
         }
-        let result = run_instance();
+        // Only the singleton owner creates a writer. The callback's mutex guards
+        // the native window lifetime while the worker posts a notification.
+        let notify_window = Arc::new(Mutex::new(0usize));
+        let worker_window = notify_window.clone();
+        let logger = Rc::new(RefCell::new(Logger::new(
+            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("PaneShift/logs")),
+            logs::timestamp,
+            Arc::new(move || {
+                let target = worker_window.lock().unwrap();
+                if *target != 0 {
+                    PostMessageW(*target as HWND, logs::UPDATE, 0, 0);
+                }
+            }),
+        )));
+        logger.borrow_mut().record(
+            Level::Info,
+            Category::Lifecycle,
+            &format!(
+                "PaneShift {} started; pid={}",
+                env!("CARGO_PKG_VERSION"),
+                std::process::id()
+            ),
+        );
+        let result = run_instance(logger.clone(), &notify_window);
+        if let Err(e) = &result {
+            logger
+                .borrow_mut()
+                .record(Level::Error, Category::Lifecycle, e);
+        }
+        logger
+            .borrow_mut()
+            .record(Level::Info, Category::Lifecycle, "PaneShift shutting down");
+        logger.borrow_mut().shutdown();
         CloseHandle(mutex);
         result
     }
 }
-unsafe fn run_instance() -> Result<(), String> {
+unsafe fn run_instance(
+    logger: Rc<RefCell<Logger>>,
+    notify_window: &Mutex<usize>,
+) -> Result<(), String> {
+    let controls = INITCOMMONCONTROLSEX {
+        dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_TAB_CLASSES,
+    };
+    if InitCommonControlsEx(&controls) == 0 {
+        return Err(error("Initialize settings tabs"));
+    }
+    let path = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA is unavailable")?)
+        .join("PaneShift/settings.json");
     let instance = GetModuleHandleW(null());
     for class in [CLASS, SETTINGS_CLASS] {
         let name = wide(class);
@@ -766,12 +1081,16 @@ unsafe fn run_instance() -> Result<(), String> {
     if hwnd.is_null() {
         return Err(error("Create message window"));
     }
-    let path = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA is unavailable")?)
-        .join("PaneShift/settings.json");
+    *notify_window.lock().unwrap() = hwnd as usize;
     let loaded = settings::load(&path);
     let first = loaded.first;
     let recovery = loaded.recovery;
     let startup_result = startup_state();
+    if let Err(e) = &startup_result {
+        logger
+            .borrow_mut()
+            .record(Level::Warn, Category::Startup, e);
+    }
     let startup = startup_result.as_ref().copied().unwrap_or(false);
     let mut status = startup_result
         .err()
@@ -779,11 +1098,17 @@ unsafe fn run_instance() -> Result<(), String> {
     let keyboard = match KeyboardHook::start(hwnd) {
         Ok(keyboard) => Some(keyboard),
         Err(e) => {
+            logger.borrow_mut().record(Level::Warn, Category::Hook, &e);
             status = format!("{e}. Standard shortcuts remain active.");
             None
         }
     };
     let mut app = App {
+        logger,
+        viewer: logs::Viewer::default(),
+        logs_page: false,
+        logs_pending: false,
+        log_warning_sent: false,
         hwnd,
         settings_hwnd: null_mut(),
         config: loaded.settings,
@@ -802,6 +1127,21 @@ unsafe fn run_instance() -> Result<(), String> {
     if first && let Err(e) = settings::save(&app.path, &app.config) {
         app.recovery = Some(e);
     }
+    app.log(
+        if app.recovery.is_some() {
+            Level::Warn
+        } else {
+            Level::Info
+        },
+        Category::Settings,
+        if app.recovery.is_some() {
+            "Settings recovery pending; original file preserved and temporary defaults active"
+        } else if first {
+            "Initial settings saved"
+        } else {
+            "Settings loaded"
+        },
+    );
     app.tray_add();
     app.register();
     let open = first || app.recovery.is_some() || std::env::args().any(|s| s == "--settings");
@@ -833,6 +1173,7 @@ unsafe fn run_instance() -> Result<(), String> {
         }
     };
     let mut app = APP.with(|cell| cell.borrow_mut().take()).unwrap();
+    *notify_window.lock().unwrap() = 0;
     drop(app.keyboard.take());
     for i in 1..=20 {
         UnregisterHotKey(hwnd, i);

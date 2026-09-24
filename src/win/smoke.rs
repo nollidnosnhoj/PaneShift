@@ -1,6 +1,6 @@
 //! Opt-in desktop acceptance test and measurement harness. It uses an isolated
-//! APPDATA directory, changes no login entries, and shuts down its own processes.
-use super::{wide, windows};
+//! APPDATA/LOCALAPPDATA directories, changes no login entries, and shuts down its own processes.
+use super::{logs, wide, windows};
 use crate::settings::{self, Settings};
 use std::{
     mem::{size_of, zeroed},
@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::*, ProcessStatus::*, Threading::*},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 unsafe fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -69,6 +69,32 @@ unsafe fn edit_shortcut(settings: HWND, index: usize, value: &str) {
     );
     SendMessageW(settings, WM_COMMAND, 102, 0);
 }
+unsafe fn control_text(parent: HWND, id: usize) -> String {
+    let child = GetDlgItem(parent, id as i32);
+    let length = SendMessageW(child, WM_GETTEXTLENGTH, 0, 0) as usize;
+    let mut buffer = vec![0u16; length + 1];
+    let read = SendMessageW(
+        child,
+        WM_GETTEXT,
+        buffer.len(),
+        buffer.as_mut_ptr() as isize,
+    ) as usize;
+    String::from_utf16_lossy(&buffer[..read])
+}
+unsafe fn logs_page(parent: HWND, show: bool) {
+    let tab = GetDlgItem(parent, logs::TABS as i32);
+    assert_eq!(SendMessageW(tab, TCM_GETITEMCOUNT, 0, 0), 2);
+    if SendMessageW(tab, TCM_GETCURSEL, 0, 0) != show as isize {
+        // Let the tab control generate its own in-process WM_NOTIFY pointer.
+        SendMessageW(
+            tab,
+            WM_KEYDOWN,
+            if show { VK_RIGHT } else { VK_LEFT } as usize,
+            0,
+        );
+    }
+    wait_until(|| (IsWindowVisible(GetDlgItem(parent, logs::TEXT as i32)) != 0) == show);
+}
 #[test]
 #[ignore = "launches release application and a native desktop window; build --release first"]
 fn release_smoke_and_measurements() {
@@ -81,7 +107,13 @@ fn release_smoke_and_measurements() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let exe = root.join("target/x86_64-pc-windows-msvc/release/paneshift.exe");
         assert!(exe.exists(), "Build release first");
-        let data = root.join("target/smoke-appdata");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let data = root.join(format!("target/smoke-appdata-{stamp}"));
+        let local_data = data.join("local");
+        let log_path = local_data.join("PaneShift/logs/paneshift.log");
         let path = data.join("PaneShift/settings.json");
         let mut config = Settings::default();
         assert_ne!(
@@ -99,6 +131,7 @@ fn release_smoke_and_measurements() {
         let mut child = ChildGuard(
             std::process::Command::new(&exe)
                 .env("APPDATA", &data)
+                .env("LOCALAPPDATA", &local_data)
                 .spawn()
                 .unwrap(),
         );
@@ -138,6 +171,7 @@ fn release_smoke_and_measurements() {
         CloseHandle(process);
         let mut second = std::process::Command::new(&exe)
             .env("APPDATA", &data)
+            .env("LOCALAPPDATA", &local_data)
             .spawn()
             .unwrap();
         wait_until(|| second.try_wait().unwrap().is_some());
@@ -150,6 +184,18 @@ fn release_smoke_and_measurements() {
         let mut settings_pid = 0;
         GetWindowThreadProcessId(settings_hwnd, &mut settings_pid);
         assert_eq!(settings_pid, child.0.id());
+        logs_page(settings_hwnd, true);
+        wait_until(|| control_text(settings_hwnd, logs::TEXT).contains("[Lifecycle]"));
+        let log_view = control_text(settings_hwnd, logs::TEXT);
+        assert_eq!(log_view.matches(" started; pid=").count(), 1);
+        assert!(log_view.contains("[Warn] [Shortcut]"));
+        assert!(!log_view.contains("[Debug]"));
+        wait_until(|| std::fs::read_to_string(&log_path).is_ok_and(|s| s == log_view));
+        // Redisplaying an existing status must not create a second log event.
+        SendMessageW(settings_hwnd, WM_CLOSE, 0, 0);
+        SendMessageW(hidden, WM_APP + 2, 0, 0);
+        assert_eq!(control_text(settings_hwnd, logs::TEXT), log_view);
+        logs_page(settings_hwnd, false);
         let list = GetDlgItem(settings_hwnd, 100);
         assert_eq!(SendMessageW(list, LB_GETCOUNT, 0, 0), 20);
         assert!(list_text(list, 4).contains("Unavailable"));
@@ -260,6 +306,13 @@ fn release_smoke_and_measurements() {
             String::from_utf16_lossy(&status[..end]),
             "Previous placement restored"
         );
+        wait_until(|| {
+            std::fs::read_to_string(&log_path)
+                .is_ok_and(|s| s.contains("Undo: Previous placement restored"))
+        });
+        let records = std::fs::read_to_string(&log_path).unwrap();
+        assert_eq!(records.matches("[Info] [Command] Left half:").count(), 1);
+        assert_eq!(records.matches("[Info] [Command] Undo:").count(), 1);
         let mut samples = Vec::new();
         for index in 0..20 {
             let command = if index % 2 == 0 {
@@ -293,6 +346,47 @@ fn release_smoke_and_measurements() {
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         samples.sort_by(f64::total_cmp);
+        SendMessageW(hidden, WM_APP + 2, 0, 0);
+        logs_page(settings_hwnd, true);
+        let log_edit = GetDlgItem(settings_hwnd, logs::TEXT as i32);
+        assert!(
+            control_text(settings_hwnd, logs::TEXT).contains("Undo: Previous placement restored")
+        );
+        // Enable diagnostics through the real checkbox, then deliver a command
+        // against the test-owned target without changing foreground focus.
+        SendMessageW(
+            GetDlgItem(settings_hwnd, logs::DIAGNOSTIC as i32),
+            BM_CLICK,
+            0,
+            0,
+        );
+        SendMessageW(hidden, super::keyboard::COMMAND, 14, target as isize);
+        wait_until(|| control_text(settings_hwnd, logs::TEXT).contains("delivery=hook"));
+        let detailed = control_text(settings_hwnd, logs::TEXT);
+        assert!(detailed.contains("hwnd=0x"));
+        assert!(detailed.contains("before="));
+        assert!(detailed.contains("after="));
+        assert!(!detailed.contains("PaneShift automated placement target"));
+        assert!(!detailed.contains(&root.to_string_lossy().to_string()));
+        // Populate the viewer using harmless skipped commands against Settings.
+        for _ in 0..70 {
+            SendMessageW(hidden, super::keyboard::COMMAND, 14, settings_hwnd as isize);
+        }
+        SendMessageW(hidden, logs::UPDATE, 0, 0);
+        SendMessageW(log_edit, WM_VSCROLL, SB_TOP as usize, 0);
+        SendMessageW(log_edit, EM_SETSEL, 10, 20);
+        let top = SendMessageW(log_edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessageW(hidden, super::keyboard::COMMAND, 14, settings_hwnd as isize);
+        SendMessageW(hidden, logs::UPDATE, 0, 0);
+        assert_eq!(SendMessageW(log_edit, EM_GETFIRSTVISIBLELINE, 0, 0), top);
+        assert_eq!(SendMessageW(log_edit, EM_GETSEL, 0, 0), 10 | (20 << 16));
+        SendMessageW(log_edit, WM_VSCROLL, SB_BOTTOM as usize, 0);
+        let bottom = SendMessageW(log_edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessageW(hidden, super::keyboard::COMMAND, 14, settings_hwnd as isize);
+        SendMessageW(hidden, logs::UPDATE, 0, 0);
+        assert!(SendMessageW(log_edit, EM_GETFIRSTVISIBLELINE, 0, 0) > bottom);
+        let final_view = control_text(settings_hwnd, logs::TEXT);
+        wait_until(|| std::fs::read_to_string(&log_path).is_ok_and(|s| s == final_view));
         DestroyWindow(target);
         PostMessageW(
             hidden,
@@ -303,6 +397,11 @@ fn release_smoke_and_measurements() {
         PostMessageW(hidden, WM_CLOSE, 0, 0);
         wait_until(|| child.0.try_wait().unwrap().is_some());
         assert!(child.0.wait().unwrap().success());
+        assert!(
+            std::fs::read_to_string(&log_path)
+                .unwrap()
+                .ends_with("[Info] [Lifecycle] PaneShift shutting down\r\n")
+        );
         let report = format!(
             "Executable bytes: {}\nStartup to message-loop ready: {:.2} ms\nIdle working set: {} bytes\nIdle private memory: {} bytes\nIdle CPU (3 seconds, percent of one core): {:.4}%\nPosted WM_HOTKEY to verified placement, 20 samples: median {:.2} ms; p95 {:.2} ms\nMonitor count: {}\n",
             std::fs::metadata(&exe).unwrap().len(),
@@ -331,6 +430,7 @@ fn release_smoke_and_measurements() {
             let mut recovery_child = ChildGuard(
                 std::process::Command::new(&exe)
                     .env("APPDATA", &recovery_data)
+                    .env("LOCALAPPDATA", &local_data)
                     .spawn()
                     .unwrap(),
             );
@@ -339,6 +439,23 @@ fn release_smoke_and_measurements() {
                 recovery_window = FindWindowW(wide("PaneShift.Settings.1").as_ptr(), null());
                 !recovery_window.is_null() && IsWindowVisible(recovery_window) != 0
             });
+            logs_page(recovery_window, true);
+            assert_eq!(
+                SendMessageW(
+                    GetDlgItem(recovery_window, logs::DIAGNOSTIC as i32),
+                    BM_GETCHECK,
+                    0,
+                    0
+                ),
+                BST_UNCHECKED as isize
+            );
+            assert!(!control_text(recovery_window, logs::TEXT).contains("delivery=hook"));
+            if malformed {
+                assert!(
+                    control_text(recovery_window, logs::TEXT).contains("Settings recovery pending")
+                );
+            }
+            logs_page(recovery_window, false);
             if malformed {
                 edit_shortcut(recovery_window, 0, "Ctrl+Alt+Shift+F23");
                 assert_eq!(std::fs::read(&recovery_path).unwrap(), b"{broken");
@@ -358,5 +475,43 @@ fn release_smoke_and_measurements() {
             wait_until(|| recovery_child.0.try_wait().unwrap().is_some());
             assert!(recovery_child.0.wait().unwrap().success());
         }
+        // A test-owned file blocks the log directory; recovery and commands must
+        // still work. No real user paths or login entries are touched.
+        let blocked = data.join("blocked-local");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let mut failed_writer = ChildGuard(
+            std::process::Command::new(&exe)
+                .arg("--settings")
+                .env("APPDATA", &data)
+                .env("LOCALAPPDATA", &blocked)
+                .spawn()
+                .unwrap(),
+        );
+        let mut failed_settings = null_mut();
+        wait_until(|| {
+            failed_settings = FindWindowW(wide("PaneShift.Settings.1").as_ptr(), null());
+            !failed_settings.is_null() && IsWindowVisible(failed_settings) != 0
+        });
+        logs_page(failed_settings, true);
+        wait_until(|| {
+            control_text(failed_settings, logs::HEALTH).contains("File logging unavailable")
+        });
+        let failed_hidden = FindWindowW(class.as_ptr(), null());
+        SendMessageW(
+            failed_hidden,
+            super::keyboard::COMMAND,
+            14,
+            failed_settings as isize,
+        );
+        SendMessageW(failed_hidden, logs::UPDATE, 0, 0);
+        assert!(
+            control_text(failed_settings, logs::TEXT).contains("[Info] [Command] Center: Skipped")
+        );
+        logs_page(failed_settings, false);
+        edit_shortcut(failed_settings, 0, "Ctrl+Alt+Shift+F23");
+        assert!(list_text(GetDlgItem(failed_settings, 100), 0).contains("Registered"));
+        PostMessageW(failed_hidden, WM_CLOSE, 0, 0);
+        wait_until(|| failed_writer.0.try_wait().unwrap().is_some());
+        assert!(failed_writer.0.wait().unwrap().success());
     }
 }

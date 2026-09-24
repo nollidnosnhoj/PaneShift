@@ -30,6 +30,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Progr
 
 You can also run `.\scripts\uninstall.ps1` from the repository or `.\uninstall.ps1` from the extracted ZIP. Uninstall removes the installed files, its Start menu shortcut, and the PaneShift login entry if it points to the installed executable. Other files in the installation folder and portable copies are left alone. Settings remain in `%APPDATA%\PaneShift`; delete that folder manually after exiting PaneShift if you want to remove your preferences too.
 
+Logs remain in `%LOCALAPPDATA%\PaneShift\logs` after uninstall; you can delete that folder after exiting PaneShift.
+
 ## Shortcuts
 
 Activate a resizable or borderless application window, then press:
@@ -63,6 +65,18 @@ Settings are versioned JSON at `%APPDATA%\PaneShift\settings.json`, written thro
 
 **Start at login** is off initially. Enabling it writes a quoted absolute executable path to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PaneShift`. There is no scheduled task or service. If you move the executable, open it at the new location and refresh Start at login. Disable startup before deleting the executable. The registry's current entry determines the checkbox state; a stale path is reported in Settings. Settings files can be deleted manually after exiting if you want a fresh setup.
 
+## Logs
+
+Settings has **Settings** and **Logs** tabs. Logging starts automatically for the active instance and continues with Settings closed. Logs shows the latest 2,000 entries from this run, with selectable read-only text, **Copy all**, and **Open log folder**. Copy all copies the retained viewer history. New entries follow automatically when you are at the bottom; scrolling up preserves your reading position until those entries leave the history. The footer reports discarded history and file queue losses. Previous runs are available in files, not loaded into the viewer.
+
+Readable UTF-8 files live at `%LOCALAPPDATA%\PaneShift\logs`. `paneshift.log` appends across launches and rotates at 2 MiB into `paneshift.1.log` through `paneshift.4.log` (newest to oldest), keeping about 10 MiB total. Each line includes local time with milliseconds and UTC offset, severity, category and message. Very long entries are truncated at 8 KiB; embedded line breaks are escaped.
+
+Normal logs record startup/shutdown, delivered commands and their outcomes (including no-ops and skips), settings changes/recovery, shortcut registration problems and native integration failures. **Info** covers ordinary activity, **Warn** covers constraints or degraded functionality, and **Error** covers failed operations. Enable **Diagnostic logging (this run)** for extra **Debug** entries in both the viewer and files: command delivery source, target process/thread IDs and window handle, geometry, and elapsed command time. Diagnostic logging resets to off on each launch and works during settings recovery without changing the settings file.
+
+Logs exclude window titles, application names and executable paths, raw keystrokes, and settings-file contents. Recovery filenames and arbitrary parser input are omitted; the existing Settings status still provides recovery details. Logs stay on this computer; there is no telemetry or upload.
+
+A bounded background writer keeps disk waits off the command and UI thread. It flushes batches promptly and drains on clean exit, but crashes or power loss can lose recent entries. Queue overflow drops file-bound entries and reports the count in both outputs when the writer catches up; the viewer retains its own history. If the log folder cannot be opened or a write/rotation fails, hotkeys and in-memory logging continue. Logs shows a persistent warning and PaneShift requests one tray notification (Windows may suppress it). File logging retries on the next launch. Failures before singleton ownership retain the existing error dialog and are not recorded in files.
+
 ## Build and verify
 
 Install Rust's `x86_64-pc-windows-msvc` toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. This build was verified with Rust 1.98.1, MSVC 14.51, and SDK 10.0.26100.0. Dependencies are pinned by `Cargo.lock`.
@@ -85,15 +99,17 @@ For desktop tests, exit any running manager, build release, and run:
 cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
 ```
 
-These tests briefly create and move their own windows, start a release instance with isolated settings under `target/smoke-appdata`, and send a test shortcut. They leave login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
+These tests briefly create and move their own windows, start release instances with isolated `APPDATA` and `LOCALAPPDATA` under timestamped `target/smoke-appdata-*` and `target/recovery-smoke-*` directories, and send test shortcuts. They leave user settings and login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
 
 ## Source layout
 
 - `src/model.rs`: pure geometry, commands, monitor ordering, undo storage.
 - `src/settings.rs`: shortcut parsing, schema validation, persistence and recovery.
+- `src/logging.rs`: bounded session history, formatting, background writer and file rotation.
 - `src/win/windows.rs`: eligibility, DWM borders/DPI, placement, window identity and undo.
 - `src/win/app.rs`: message loop, singleton, hotkeys, tray, native settings, startup registry entry.
 - `src/win/keyboard.rs`: dedicated keyboard-hook thread, registered-chord matching and repeat suppression.
+- `src/win/logs.rs`: native timestamps, log viewer selection/scrolling, copy and folder actions.
 - `src/win/smoke.rs`: opt-in desktop acceptance and measurement harness.
 - `src/bin/native_probe.rs`: standalone native test window.
 
