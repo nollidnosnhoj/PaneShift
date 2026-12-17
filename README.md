@@ -1,8 +1,23 @@
 # PaneShift
 
-A portable Windows 11 x64 window manager written in Rust. Settings and Logs use GPUI and GPUI Kit. Win32 handles the tray, shortcuts and window placement. Run `dist\PaneShift.exe`; no installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required. The executable contains a static CRT and a PerMonitorV2 DPI manifest.
+PaneShift is a portable Windows 11 x64 window manager written in Rust. Use keyboard shortcuts to resize windows, move them between monitors, and undo the last placement. Settings and Logs use GPUI and GPUI Kit. Win32 handles the tray, shortcuts and window placement.
 
-First launch opens Settings. Later launches run quietly in the notification area; launching again opens the existing instance's settings. Left-click the blue three-pane tray icon for Settings, or right-click for Settings, Start at login, and Exit. Closing Settings keeps hotkeys active. `--settings` explicitly opens Settings.
+## Quick start
+
+**Downloaded the portable ZIP?** Extract the archive and double-click `PaneShift.exe` in the extracted folder. To open Settings explicitly, run `.\PaneShift.exe --settings` from that folder in PowerShell. No installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required.
+
+**Building from source?** Install the [build prerequisites](#build-and-verify), then run these commands in PowerShell from the repository root or the extracted source folder.
+
+```powershell
+.\scripts\build.ps1
+.\dist\PaneShift.exe --settings
+```
+
+If you've already built PaneShift, skip the first command. The first launch opens Settings automatically. Later launches start quietly in the notification area unless you pass `--settings`. Launching again while PaneShift is running opens the existing instance's Settings.
+
+**Try the default shortcuts.** Focus a resizable window in another app and press **Ctrl+Alt+Left** to move it to the left half of the screen. Press **Ctrl+Alt+Z** to undo.
+
+Left-click the blue three-pane tray icon to open Settings. Right-click it for **Settings**, **Start at login**, and **Exit**. Closing the Settings window keeps shortcuts active.
 
 ## Install and uninstall
 
@@ -20,9 +35,19 @@ For a downloaded portable ZIP, extract the entire archive, open PowerShell in th
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer copies the executable, README, and uninstaller to `%LOCALAPPDATA%\Programs\PaneShift` and creates a **PaneShift** Start menu shortcut. Launch it from the Start menu. Run the installer again from a newer build or extracted release to update. Existing settings and login startup preferences are preserved; if startup pointed to a portable copy, open the installed app's Settings and refresh **Start at login**. Installation does not enable startup or launch the app automatically. `-ExecutionPolicy Bypass` applies only to that PowerShell process.
+The installer copies the executable, README, and uninstaller to `%LOCALAPPDATA%\Programs\PaneShift` and creates a **PaneShift** Start menu shortcut. Launch it from the Start menu. Installation does not enable startup or launch the app automatically. `-ExecutionPolicy Bypass` applies only to that PowerShell process.
 
-To uninstall from any PowerShell directory:
+### Rebuild or update
+
+1. Right-click the tray icon and choose **Exit** to release the running executable.
+2. For a source build, run `.\scripts\build.ps1` again from the repository root. For a downloaded release, extract the new portable ZIP.
+3. If you run the portable copy, launch the new executable using the [quick start](#quick-start) instructions. If you use the Start menu shortcut, rerun the matching installer command above, then launch **PaneShift** from the Start menu. Rebuilding alone leaves the installed copy unchanged.
+
+Your settings and login preference are preserved. If you changed the executable's location, open Settings in the new copy and refresh **Start at login**.
+
+### Uninstall
+
+Run this command from any PowerShell directory.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\PaneShift\uninstall.ps1"
@@ -81,21 +106,23 @@ A bounded background writer keeps disk waits off the command and UI thread. It f
 
 Install Rust's `x86_64-pc-windows-msvc` toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. The GPUI build was tested with Rust 1.100.1, MSVC 14.44, and SDK 10.0.26100.0. Dependencies are pinned by `Cargo.lock`.
 
-From PowerShell at the repository root:
+The build script loads the optional project-local toolchain automatically. Run it from the repository root in PowerShell.
 
 ```powershell
-# Optional: use the project-local toolchain, if present.
-. .\scripts\dev-env.ps1
 .\scripts\build.ps1
 ```
 
-The build script runs formatting, Clippy with warnings denied, unit tests, and an optimized release build; it copies the executables and documentation to `dist`. GPUI Kit supplies GPUI, the component library and bundled Lucide icons. The executable includes their license from `src/win/LICENSE-LUCIDE`. The first build downloads and compiles the UI dependencies. `.cargo/config.toml` selects x64 MSVC and static CRT. `build.rs` embeds the multi-resolution PaneShift icon. Direct `cargo build --release --locked` builds use GPUI’s PerMonitorV2, asInvoker manifest. The build script uses the Windows SDK manifest tool to apply `app.manifest` to `dist\PaneShift.exe`, preserving the application identity and long-path support.
+The first build downloads and compiles the UI dependencies. The script checks formatting, runs Clippy with warnings denied, runs unit and headless GPUI tests, and builds optimized release executables. It copies the executables and documentation to `dist`.
+
+GPUI Kit supplies GPUI, the component library and bundled Lucide icons. The executable includes their license from `src/win/LICENSE-LUCIDE`. `.cargo/config.toml` selects x64 MSVC and static CRT. `build.rs` embeds the multi-resolution PaneShift icon. Direct `cargo build --release --locked` builds use GPUI’s PerMonitorV2, asInvoker manifest. The build script uses the Windows SDK manifest tool to apply `app.manifest` to `dist\PaneShift.exe`, preserving the application identity and long-path support.
 
 Run `.\scripts\package.ps1` after building to create `dist\PaneShift-portable.zip` and `dist\PaneShift-source.zip`. The portable archive includes `install.ps1` and `uninstall.ps1`. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests; the project-local toolchain and build cache are excluded.
 
-For desktop tests, exit any running PaneShift instance, run `.\scripts\build.ps1` to refresh `dist\PaneShift.exe`, then run the desktop suite.
+For desktop tests, exit any running PaneShift instance and run `.\scripts\build.ps1` to refresh `dist\PaneShift.exe`. Then run the desktop suite on an interactive Windows desktop.
 
 ```powershell
+# Load the optional local toolchain for direct Cargo commands.
+. .\scripts\dev-env.ps1
 cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
 ```
 
