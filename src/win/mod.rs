@@ -6,6 +6,7 @@ mod keyboard;
 mod logs;
 #[cfg(test)]
 mod smoke;
+mod ui;
 mod windows;
 pub(crate) use app::run;
 use std::{os::windows::ffi::OsStrExt, path::Path};

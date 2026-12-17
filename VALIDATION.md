@@ -1,5 +1,21 @@
 # Validation record
 
+## GPUI Settings and tray icon (2026-12-16)
+
+Tested the x64 distribution on Windows 11 Home build 26300 with one connected monitor. The older Win32 control results below are historical.
+
+- `scripts/build.ps1` passed formatting, Clippy with warnings denied, 18 tests and the release build. New coverage checks shortcut edits in reordered settings, duplicate rejection, and a GPUI Kit headless log viewer. The viewer test checks following new entries, UTF-8 selection and direction, and both scroll axes across eviction.
+- All three opt-in desktop tests passed against `dist\PaneShift.exe` and test-owned windows. The previous fourth test of a native edit control moved to the headless GPUI suite. Windows UI Automation exercised the two tabs, all 20 command rows, conflict and retry, editing, clearing, duplicate rejection, keyboard selection and submission with End and Enter, diagnostics, read-only log content, session/file agreement, failed file logging, first launch and malformed-file recovery. The suite checked singleton activation, a synthetic left-click tray callback, closing and reopening Settings, injected shortcut delivery and Undo, clean shutdown, native placement and borderless windows.
+- Inspected the dark Settings and Logs layouts at default and minimum sizes, including a long shortcut. Reviewed the recovery banner and disabled controls. The log field rejected a simulated value change even though the UI Automation value pattern reported it as writable. The accessibility label identifies it as read-only. A full screen reader review remains pending.
+- Explorer returned success and a 24 × 32 notification area rectangle for the test instance via `Shell_NotifyIconGetRect`. The embedded three-pane icon was visible in the window title bar. Actual Explorer restart and different taskbar scale factors remain pending.
+- `mt.exe` extracted the PaneShift identity, `PerMonitorV2`, `longPathAware` and `asInvoker` from the distribution. `dumpbin /dependents` showed Windows system DLLs only, including D3D11 and DirectWrite, with no dynamic Visual C++ CRT. SHA-256 for this build was `072BECC12FD8F1FC358ADC73F9C739B6ADBCEBCCE9C08C4DEE9E11306F29B8D4`.
+
+The executable was 13,473,280 bytes. A single quiet launch took 199.38 ms to respond. The idle working set was 14,249,984 bytes and private memory was 2,859,008 bytes before opening Settings. Sampled CPU was 0.0000% of one core over three seconds. After opening and closing Settings, 20 posted placements measured 8.02 ms median and 9.36 ms p95. These measurements describe one run. Memory after GPUI initialization was not measured.
+
+Tests used isolated settings and log directories and left the user's login entry unchanged. Clipboard transfer, launching Explorer from Logs, sign-in, elevation and physical mixed-DPI checks remain pending.
+
+## Earlier Win32 results (2026-09-23)
+
 Validated on 2026-09-23 on Windows 11 25H2, build 26200, x64 with one connected monitor. Hardware-dependent cases below remain unverified; this is not a claim of complete acceptance across all Windows applications or display setups.
 
 ## Borderless-window fix (2026-09-23)
@@ -12,7 +28,7 @@ Added a dedicated low-level keyboard-hook thread that matches only successfully 
 
 With the updated installed build, the same injected Ctrl+Alt+C chord moved the running Skyrim window from (0,0)-(2176,1224) to (1472,84)-(3648,1308), with status Center applied. Undo restored the exact original rectangle. The user also confirmed that physically pressing Ctrl+Alt+C in Skyrim now works. The three desktop tests below were rerun on the interactive input desktop.
 
-## Automated checks
+## Earlier automated checks (2026-09-23)
 
 - `cargo fmt --check`
 - `cargo clippy --all-targets --locked -- -D warnings`
@@ -36,7 +52,7 @@ All four desktop tests passed on the interactive desktop after gracefully exitin
 
 The additional native viewer regression first reproduced a horizontal scroll jump (160 to 1280), then passed after restoring scroll positions in native scrollbar units. It also verifies vertical position and selection after eviction from the 2,000-entry history. An initial suite attempt stopped at the existing-instance guard; a later run timed out in the smoke test with the new viewer test using a visible parent. The fixture now uses a hidden parent to avoid foreground interference, and the final four-test suite passed. No user settings or login entry was changed. Clipboard transfer, opening Explorer from the log-folder button, visual layout/accessibility review and mixed-DPI behavior remain manual checks; the smoke test verifies native controls and text rather than claiming those manual checks passed.
 
-## Measurements
+## Earlier measurements (2026-09-23)
 
 Release with settings closed, a three-second idle interval, then 20 alternating half placements against a separate native process. Startup means process launch to the hidden message loop responding. Latency means posting WM_HOTKEY to verified placement and message-handler completion; it excludes physical keyboard/input dispatch latency. The actual registered shortcut path is independently exercised through SendInput.
 
@@ -67,8 +83,8 @@ Use `native-probe.exe` and ordinary applications; inspect status after every ope
 | Elevated applications | Activate an elevated editor and invoke placement; blocked operations report the actual failure and preserve undo. | Pending |
 | Borderless / exclusions | Center and undo borderless windows, including monitor-sized ones. Dialogs, desktop/taskbar, Settings, tool windows, and fixed-size framed windows remain excluded. | Native borderless/own-process/tool/no-activate/fixed-frame tests passed; Skyrim Center/Undo passed with injected shortcut; physical Ctrl+Alt+C confirmed by user; exclusive fullscreen behavior pending |
 | Explorer restart | Restart Explorer from Task Manager; tray icon returns and hotkeys keep working. | Synthetic message passed; actual restart pending |
-| Settings DPI and keyboard navigation | Move Settings across different DPI displays; verify sizing, Tab navigation, list selection, editing and clear. | Native editing passed; mixed-DPI/manual accessibility pending |
-| Logs tab | Inspect sizing, select/copy text and Copy all, open the log folder, navigate with Tab and move across different DPI displays. | Native tab arrow switching, text agreement and selection/scroll preservation automated; clipboard, Explorer, visual/accessibility and mixed-DPI checks pending |
+| Settings DPI and keyboard navigation | Move Settings across different DPI displays; verify sizing, Tab navigation, list selection, editing and clear. | GPUI editing and End/Enter passed, mixed-DPI and full accessibility review pending |
+| Logs tab | Inspect sizing, select/copy text and Copy all, open the log folder, navigate with Tab and move across different DPI displays. | GPUI tab switching and text agreement passed, selection and scroll tested headlessly. Clipboard, Explorer, screen reader and mixed-DPI checks pending |
 | Malformed settings UX / first launch | Exit, preserve a copy of settings, introduce malformed JSON; next launch opens recovery; Restore defaults creates a backup. Delete test settings and verify first launch opens Settings. | Passed in desktop smoke test |
 | Login startup | Enable, sign out/in, confirm one quiet instance. Move executable and refresh entry; disable and sign in again. | Pending; startup not enabled during verification |
 

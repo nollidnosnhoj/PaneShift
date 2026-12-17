@@ -1,8 +1,8 @@
 # PaneShift
 
-A portable Windows 11 x64 window manager written in Rust with native Win32 controls. Run `dist\PaneShift.exe`; no installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required. The executable contains a static CRT and a PerMonitorV2 DPI manifest.
+A portable Windows 11 x64 window manager written in Rust. Settings and Logs use GPUI and GPUI Kit. Win32 handles the tray, shortcuts and window placement. Run `dist\PaneShift.exe`; no installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required. The executable contains a static CRT and a PerMonitorV2 DPI manifest.
 
-First launch opens Settings. Later launches run quietly in the notification area; launching again opens the existing instance's settings. Left-click the tray icon for Settings, or right-click for Settings, Start at login, and Exit. Closing Settings keeps hotkeys active. `--settings` explicitly opens Settings.
+First launch opens Settings. Later launches run quietly in the notification area; launching again opens the existing instance's settings. Left-click the blue three-pane tray icon for Settings, or right-click for Settings, Start at login, and Exit. Closing Settings keeps hotkeys active. `--settings` explicitly opens Settings.
 
 ## Install and uninstall
 
@@ -45,7 +45,7 @@ Activate a resizable or borderless application window, then press:
 | Previous / next monitor | Ctrl+Alt+PageUp / Ctrl+Alt+PageDown |
 | Four quarters, three thirds, left/right two-thirds | Unassigned |
 
-Settings lists every command, its shortcut, and its registration status. Select a row, type a shortcut such as `Ctrl+Alt+Left` or `Win+Shift+F2`, then choose **Set shortcut**. **Clear** removes the binding. Supported keys include letters, digits, arrows, PageUp/PageDown, Home/End, Insert/Delete, Space, and F1–F24. At least one modifier is required. Windows reserves some combinations; conflicts are reported independently and working bindings stay active. **Retry registration** retries unavailable shortcuts. **Restore defaults** resets shortcuts while retaining your startup preference.
+Settings shows each command, a placement preview, its shortcut, and the registration result. Click a row and edit the shortcut below the list. With the list focused, use **Up** and **Down** or **Home** and **End** to select a command, then press **Enter** to edit. Type a shortcut such as `Ctrl+Alt+Left` or `Win+Shift+F2` and press **Enter** or choose **Set shortcut**. **Clear** removes the binding. Supported keys include letters, digits, arrows, PageUp/PageDown, Home/End, Insert/Delete, Space, and F1–F24. At least one modifier is required. Windows reserves some combinations; conflicts are reported independently and working bindings stay active. **Retry registration** retries unavailable shortcuts. **Restore defaults** resets shortcuts while retaining your startup preference.
 
 Registered shortcuts also use a keyboard hook so they work in games that consume ordinary Windows hotkey delivery. A matching shortcut is consumed once per key press; other keys pass through. No keystrokes are recorded. If Windows cannot install the hook, Settings reports the failure and ordinary hotkeys remain available.
 
@@ -63,7 +63,7 @@ Undo is per window, lives only for this run, and is consumed after successful re
 
 Settings are versioned JSON at `%APPDATA%\PaneShift\settings.json`, written through a flushed temporary file and an atomic replacement. Unsupported or malformed files are left untouched. Settings opens with a recovery message; **Restore defaults** preserves the original in a timestamped `settings.preserved-….json` before writing defaults. While recovery is pending, edits are blocked so the original remains recoverable. Defaults apply temporarily to hotkeys.
 
-**Start at login** is off initially. Enabling it writes a quoted absolute executable path to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PaneShift`. There is no scheduled task or service. If you move the executable, open it at the new location and refresh Start at login. Disable startup before deleting the executable. The registry's current entry determines the checkbox state; a stale path is reported in Settings. Settings files can be deleted manually after exiting if you want a fresh setup.
+**Start at login** is off initially. Enabling it writes a quoted absolute executable path to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PaneShift`. There is no scheduled task or service. If you move the executable, open it at the new location and refresh Start at login. Disable startup before deleting the executable. The registry's current entry determines the switch state; a stale path is reported in Settings. Settings files can be deleted manually after exiting if you want a fresh setup.
 
 ## Logs
 
@@ -79,7 +79,7 @@ A bounded background writer keeps disk waits off the command and UI thread. It f
 
 ## Build and verify
 
-Install Rust's `x86_64-pc-windows-msvc` toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. This build was verified with Rust 1.98.1, MSVC 14.51, and SDK 10.0.26100.0. Dependencies are pinned by `Cargo.lock`.
+Install Rust's `x86_64-pc-windows-msvc` toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. The GPUI build was tested with Rust 1.100.1, MSVC 14.44, and SDK 10.0.26100.0. Dependencies are pinned by `Cargo.lock`.
 
 From PowerShell at the repository root:
 
@@ -89,17 +89,17 @@ From PowerShell at the repository root:
 .\scripts\build.ps1
 ```
 
-The build script runs formatting, Clippy with warnings denied, unit tests, and an optimized release build; it copies the executables and documentation to `dist`. Standard `cargo build --release --locked` also works. `.cargo/config.toml` selects x64 MSVC and static CRT; `build.rs` embeds `app.manifest`.
+The build script runs formatting, Clippy with warnings denied, unit tests, and an optimized release build; it copies the executables and documentation to `dist`. GPUI Kit supplies GPUI, the component library and bundled Lucide icons. The executable includes their license from `src/win/LICENSE-LUCIDE`. The first build downloads and compiles the UI dependencies. `.cargo/config.toml` selects x64 MSVC and static CRT. `build.rs` embeds the multi-resolution PaneShift icon. Direct `cargo build --release --locked` builds use GPUI’s PerMonitorV2, asInvoker manifest. The build script uses the Windows SDK manifest tool to apply `app.manifest` to `dist\PaneShift.exe`, preserving the application identity and long-path support.
 
 Run `.\scripts\package.ps1` after building to create `dist\PaneShift-portable.zip` and `dist\PaneShift-source.zip`. The portable archive includes `install.ps1` and `uninstall.ps1`. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests; the project-local toolchain and build cache are excluded.
 
-For desktop tests, exit any running manager, build release, and run:
+For desktop tests, exit any running PaneShift instance, run `.\scripts\build.ps1` to refresh `dist\PaneShift.exe`, then run the desktop suite.
 
 ```powershell
 cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
 ```
 
-These tests briefly create and move their own windows, start release instances with isolated `APPDATA` and `LOCALAPPDATA` under timestamped `target/smoke-appdata-*` and `target/recovery-smoke-*` directories, and send test shortcuts. They leave user settings and login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
+These tests briefly create and move their own windows, start release instances with isolated `APPDATA` and `LOCALAPPDATA` under timestamped `target/smoke-appdata-*` and `target/recovery-smoke-*` directories, exercise the GPUI controls via Windows UI Automation, and send test shortcuts. They leave user settings and login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
 
 ## Source layout
 
@@ -107,12 +107,14 @@ These tests briefly create and move their own windows, start release instances w
 - `src/settings.rs`: shortcut parsing, schema validation, persistence and recovery.
 - `src/logging.rs`: bounded session history, formatting, background writer and file rotation.
 - `src/win/windows.rs`: eligibility, DWM borders/DPI, placement, window identity and undo.
-- `src/win/app.rs`: message loop, singleton, hotkeys, tray, native settings, startup registry entry.
+- `src/win/app.rs`: message loop, singleton, hotkeys, tray, settings actions, startup registry entry.
+- `src/win/ui.rs`: GPUI Kit window, shortcut editor, placement previews and live log viewer.
+- `src/win/paneshift.rc` and `paneshift.ico`: shared executable, window and tray icon.
 - `src/win/keyboard.rs`: dedicated keyboard-hook thread, registered-chord matching and repeat suppression.
-- `src/win/logs.rs`: native timestamps, log viewer selection/scrolling, copy and folder actions.
+- `src/win/logs.rs`: native timestamps, log notifications and opening the log folder.
 - `src/win/smoke.rs`: opt-in desktop acceptance and measurement harness.
 - `src/bin/native_probe.rs`: standalone native test window.
 
-Production idle behavior is driven by `GetMessageW`, `RegisterHotKey(MOD_NOREPEAT)`, and a low-level keyboard hook. The hook only posts commands; placement runs on the application thread. It has no polling timer, telemetry, automatic updates, automatic tiling, or network functionality. All raw Win32 operations are isolated under `src/win` apart from the standalone native probe.
+Quiet startup uses `GetMessageW`, `RegisterHotKey(MOD_NOREPEAT)`, and a low-level keyboard hook. The first request for Settings initializes GPUI on the same application thread. GPUI then pumps Win32 messages until Exit. Closing Settings releases the window and keeps the tray, registered shortcuts and session logs active. The hook only posts commands. Placement runs on the application thread without polling. PaneShift has no telemetry, automatic updates, automatic tiling, or network functionality. All raw Win32 operations are isolated under `src/win` apart from the standalone native probe.
 
 Implementation references: Microsoft's [windows-rs bindings](https://github.com/microsoft/windows-rs), [WINDOWPLACEMENT coordinate rules](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement), [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey), and [LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc).

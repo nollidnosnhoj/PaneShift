@@ -151,6 +151,32 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn shortcut(&self, command: Command) -> Option<Hotkey> {
+        self.bindings
+            .iter()
+            .find(|b| b.command == command)?
+            .shortcut
+    }
+
+    pub fn with_shortcut(&self, command: Command, text: &str) -> Result<Self, String> {
+        let shortcut = Hotkey::parse(text)?;
+        if shortcut.is_some()
+            && self
+                .bindings
+                .iter()
+                .any(|b| b.command != command && b.shortcut == shortcut)
+        {
+            return Err("That shortcut is already assigned to another command.".into());
+        }
+        let mut next = self.clone();
+        next.bindings
+            .iter_mut()
+            .find(|b| b.command == command)
+            .ok_or("Missing command in settings")?
+            .shortcut = shortcut;
+        Ok(next)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
             return Err(format!("Unsupported settings version {}", self.version));
@@ -246,6 +272,32 @@ pub(crate) fn backup(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edits_use_command_identity_and_reject_duplicates_without_mutating_settings() {
+        let mut original = Settings::default();
+        original.bindings.reverse();
+        let edited = original
+            .with_shortcut(Command::Left, "win+shift+f2")
+            .unwrap();
+        assert_eq!(
+            edited.shortcut(Command::Left).unwrap().label(),
+            "Shift+Win+F2"
+        );
+        assert!(edited.with_shortcut(Command::Undo, "Shift+Win+F2").is_err());
+        assert!(edited.with_shortcut(Command::Left, "F2").is_err());
+        assert_eq!(
+            original.shortcut(Command::Left).unwrap().label(),
+            "Ctrl+Alt+Left"
+        );
+        assert_eq!(
+            edited
+                .with_shortcut(Command::Left, "")
+                .unwrap()
+                .shortcut(Command::Left),
+            None
+        );
+    }
+
     #[test]
     fn shortcuts_roundtrip_and_reject_duplicates() {
         for b in Settings::default().bindings {
