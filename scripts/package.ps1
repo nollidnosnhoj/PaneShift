@@ -30,4 +30,9 @@ $sourceFiles = @(
 Write-Archive "$packageDist\PaneShift-source.zip" $packageRoot $sourceFiles
 $portableFiles = Get-Item -LiteralPath "$packageDist\PaneShift.exe", "$packageDist\native-probe.exe", "$packageDist\README.md", "$packageDist\VALIDATION.md", "$packageDist\SHA256SUMS.txt", "$packageDist\install.ps1", "$packageDist\uninstall.ps1"
 Write-Archive "$packageDist\PaneShift-portable.zip" $packageDist $portableFiles
-Get-Item -LiteralPath "$packageDist\PaneShift-source.zip", "$packageDist\PaneShift-portable.zip" | Select-Object Name, Length
+$archives = Get-Item -LiteralPath "$packageDist\PaneShift-source.zip", "$packageDist\PaneShift-portable.zip"
+$archives | ForEach-Object {
+    $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    "$digest  $($_.Name)"
+} | Set-Content -LiteralPath "$packageDist\SHA256SUMS-zips.txt" -Encoding ascii
+$archives | Select-Object Name, Length

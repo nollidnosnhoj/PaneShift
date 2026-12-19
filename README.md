@@ -4,7 +4,9 @@ PaneShift is a portable Windows 11 x64 window manager written in Rust. Use keybo
 
 ## Quick start
 
-**Downloaded the portable ZIP?** Extract the archive and double-click `PaneShift.exe` in the extracted folder. To open Settings explicitly, run `.\PaneShift.exe --settings` from that folder in PowerShell. No installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required.
+**Download [PaneShift-portable.zip from GitHub Releases](https://github.com/nollidnosnhoj/PaneShift/releases).** To verify the download, compare `(Get-FileHash .\PaneShift-portable.zip -Algorithm SHA256).Hash` in PowerShell with the portable ZIP entry in the release's `SHA256SUMS-zips.txt`.
+
+Extract the archive and double-click `PaneShift.exe` in the extracted folder. To open Settings explicitly, run `.\PaneShift.exe --settings` from that folder in PowerShell. No installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required.
 
 **Building from source?** Install the [build prerequisites](#build-and-verify), then run these commands in PowerShell from the repository root or the extracted source folder.
 
@@ -116,7 +118,7 @@ The first build downloads and compiles the UI dependencies. The script checks fo
 
 GPUI Kit supplies GPUI, the component library and bundled Lucide icons. The executable includes their license from `src/win/LICENSE-LUCIDE`. `.cargo/config.toml` selects x64 MSVC and static CRT. `build.rs` embeds the multi-resolution PaneShift icon. Direct `cargo build --release --locked` builds use GPUI’s PerMonitorV2, asInvoker manifest. The build script uses the Windows SDK manifest tool to apply `app.manifest` to `dist\PaneShift.exe`, preserving the application identity and long-path support.
 
-Run `.\scripts\package.ps1` after building to create `dist\PaneShift-portable.zip` and `dist\PaneShift-source.zip`. The portable archive includes `install.ps1` and `uninstall.ps1`. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests; the project-local toolchain and build cache are excluded.
+Run `.\scripts\package.ps1` in PowerShell 7 after building to create `PaneShift-portable.zip`, `PaneShift-source.zip` and `SHA256SUMS-zips.txt` in `dist`. The portable archive includes `install.ps1`, `uninstall.ps1` and a separate `SHA256SUMS.txt` for the executable. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests. It excludes the project-local toolchain and build cache.
 
 For desktop tests, exit any running PaneShift instance and run `.\scripts\build.ps1` to refresh `dist\PaneShift.exe`. Then run the desktop suite on an interactive Windows desktop.
 
@@ -127,6 +129,20 @@ cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
 ```
 
 These tests briefly create and move their own windows, start release instances with isolated `APPDATA` and `LOCALAPPDATA` under timestamped `target/smoke-appdata-*` and `target/recovery-smoke-*` directories, exercise the GPUI controls via Windows UI Automation, and send test shortcuts. They leave user settings and login startup unchanged and close their processes. Measurements are written to `target/measurements.txt`. `dist\native-probe.exe` is an optional manual target enforcing a 640×400 minimum size. See [VALIDATION.md](VALIDATION.md) for measured results and the remaining hardware/manual checks.
+
+## GitHub releases
+
+To test packaging without publishing, select **Actions → Release → Run workflow** on GitHub. Download the `PaneShift-windows-x64` artifact from the completed run. The workflow runs the standard Windows build and packaging scripts. Interactive desktop tests remain a separate local check.
+
+To publish a stable release, set the package version in `Cargo.toml` and the four-part assembly version in `app.manifest` (for example, `0.1.0` and `0.1.0.0`). Update the `paneshift` entry in `Cargo.lock` to match `Cargo.toml` and commit the version changes. Once the release commit is on `main`, tag that commit and push the tag. For the first release, the versions are already set.
+
+```powershell
+git fetch origin main
+git tag -a v0.1.0 origin/main -m "PaneShift v0.1.0"
+git push origin v0.1.0
+```
+
+Pushing a `vMAJOR.MINOR.PATCH` tag triggers publication. The workflow checks both versions, builds and tests PaneShift, verifies the archive checksums and publishes both ZIPs and their checksum file with generated release notes. Use a new version for each release.
 
 ## Source layout
 
