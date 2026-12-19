@@ -46,3 +46,17 @@ cargo test --locked --bin paneshift -- --ignored --test-threads=1 --nocapture
 The smoke test in `src/win/smoke.rs` uses Windows UI Automation to interact with GPUI controls. Keep accessible labels and the corresponding test selectors in sync. The tests create and move windows and send test input. Preserve their isolated `APPDATA` and `LOCALAPPDATA` directories and cleanup behavior. Use test-owned windows and processes. Leave the user's settings and login entry intact. Report unavailable display configurations or desktop checks as unverified.
 
 For release packaging, run `.\scripts\package.ps1` after a successful build. Treat `target/`, `dist/`, and `.tools/` as generated output or local tooling. Make changes in source files and scripts.
+
+## Agent skills
+
+### Issue tracker
+
+Use GitHub Issues for `nollidnosnhoj/PaneShift`. See [Issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Use the five default triage labels. See [Triage labels](docs/agents/triage-labels.md).
+
+### Domain docs
+
+PaneShift uses a single domain context. See [Domain docs](docs/agents/domain.md).
