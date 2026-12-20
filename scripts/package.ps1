@@ -30,7 +30,16 @@ $sourceFiles = @(
 Write-Archive "$packageDist\PaneShift-source.zip" $packageRoot $sourceFiles
 $portableFiles = Get-Item -LiteralPath "$packageDist\PaneShift.exe", "$packageDist\native-probe.exe", "$packageDist\README.md", "$packageDist\VALIDATION.md", "$packageDist\SHA256SUMS.txt", "$packageDist\install.ps1", "$packageDist\uninstall.ps1"
 Write-Archive "$packageDist\PaneShift-portable.zip" $packageDist $portableFiles
-$archives = Get-Item -LiteralPath "$packageDist\PaneShift-source.zip", "$packageDist\PaneShift-portable.zip"
+$setup = "$packageDist\PaneShift-Setup.exe"
+Copy-Item -LiteralPath "$packageRoot\target\x86_64-pc-windows-msvc\release\setup.exe" -Destination $setup -Force
+$stream = [IO.File]::Open($setup, [IO.FileMode]::Append)
+try {
+    $payload = [IO.File]::OpenRead("$packageDist\PaneShift-portable.zip")
+    try { $payload.CopyTo($stream) } finally { $payload.Dispose() }
+} finally {
+    $stream.Dispose()
+}
+$archives = Get-Item -LiteralPath "$packageDist\PaneShift-source.zip", "$packageDist\PaneShift-portable.zip", $setup
 $archives | ForEach-Object {
     $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
     "$digest  $($_.Name)"

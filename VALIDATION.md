@@ -1,5 +1,12 @@
 # Validation record
 
+## Windows installer (2026-12-19)
+
+- `scripts/build.ps1` passed formatting, Clippy, 22 unit/headless tests and the release build. The setup test checks extraction after an executable prefix, ignores unrelated archive paths and rejects a truncated payload.
+- `scripts/package.ps1` produced the standalone setup executable and portable and source archives. `mt.exe` confirmed `asInvoker`, PerMonitorV2 and Common Controls v6 on setup.
+- `scripts/test-setup.ps1` exercised cancellation, installation with a desktop shortcut, reinstallation and the registered uninstall command including confirmation. The install and removal tests use a private payload with redirected folder and registry paths. They verified the installed executable hash, both shortcut targets, backup cleanup and preservation of an unrelated file and a portable login entry.
+- Pending: launching the tray app from Finish, uninstalling through the Windows Settings interface, managed PowerShell restrictions and GitHub-hosted release publication.
+
 ## On-demand updates (2026-12-19)
 
 - `scripts/build.ps1` passed formatting, Clippy, 21 unit/headless tests and the release build. Updater tests cover stable version ordering, malformed tags, missing assets and digests, SHA-256 mismatch, ZIP entry selection, size limits, invalid executable headers, locked targets, backup replacement and staging cleanup.

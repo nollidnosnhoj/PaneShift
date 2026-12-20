@@ -44,6 +44,7 @@ jobs:
         with:
           name: PaneShift-windows-x64
           path: |
+            dist/PaneShift-Setup.exe
             dist/PaneShift-portable.zip
             dist/PaneShift-source.zip
             dist/SHA256SUMS-zips.txt
@@ -67,5 +68,5 @@ jobs:
           sha256sum --check SHA256SUMS-zips.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "PaneShift $GITHUB_REF_NAME" --generate-notes \
-            --notes "For Windows 11 x64, download PaneShift-portable.zip, extract it and run PaneShift.exe." \
-            PaneShift-portable.zip PaneShift-source.zip SHA256SUMS-zips.txt
+            --notes "For Windows 11 x64, run PaneShift-Setup.exe or extract PaneShift-portable.zip and run PaneShift.exe." \
+            PaneShift-Setup.exe PaneShift-portable.zip PaneShift-source.zip SHA256SUMS-zips.txt

@@ -4,9 +4,9 @@ PaneShift is a portable Windows 11 x64 window manager written in Rust. Use keybo
 
 ## Quick start
 
-**Download [PaneShift-portable.zip from GitHub Releases](https://github.com/nollidnosnhoj/PaneShift/releases).** To verify the download, compare `(Get-FileHash .\PaneShift-portable.zip -Algorithm SHA256).Hash` in PowerShell with the portable ZIP entry in the release's `SHA256SUMS-zips.txt`.
+**Download [PaneShift-Setup.exe from GitHub Releases](https://github.com/nollidnosnhoj/PaneShift/releases)** and open it to install for your Windows account. To verify the download, compare `(Get-FileHash .\PaneShift-Setup.exe -Algorithm SHA256).Hash` in PowerShell with its entry in the release's `SHA256SUMS-zips.txt`.
 
-Extract the archive and double-click `PaneShift.exe` in the extracted folder. To open Settings explicitly, run `.\PaneShift.exe --settings` from that folder in PowerShell. No installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required.
+**Portable option:** Download `PaneShift-portable.zip`, extract it and double-click `PaneShift.exe`. To open Settings explicitly, run `.\PaneShift.exe --settings` from that folder in PowerShell. No installer, browser, .NET runtime, administrator rights, or Visual C++ runtime installation is required.
 
 **Building from source?** Install the [build prerequisites](#build-and-verify), then run these commands in PowerShell from the repository root or the extracted source folder.
 
@@ -23,7 +23,13 @@ Left-click the blue three-pane tray icon to open Settings. Right-click it for **
 
 ## Install and uninstall
 
-Installation is optional; you can keep running the portable executable directly. The scripts work in Windows PowerShell 5.1 or PowerShell 7 and install for the current user without administrator rights. Exit PaneShift using its tray menu before running the install or uninstall script.
+Exit PaneShift using its tray menu before installing, upgrading or uninstalling. Run **PaneShift-Setup.exe**, optionally select **Create a desktop shortcut**, then choose **Install**. Leave **Launch PaneShift** checked to start the tray app when you choose **Finish**.
+
+Setup installs to `%LOCALAPPDATA%\Programs\PaneShift`, adds a Start menu shortcut and registers PaneShift in **Settings → Apps → Installed apps**. It uses Windows PowerShell in the background, requires no administrator rights and works offline. Running setup again updates the same installation, including earlier script installations. Existing settings and login preferences are preserved.
+
+### Install with PowerShell
+
+The same installation scripts also work directly in Windows PowerShell 5.1 or PowerShell 7. Add `-DesktopShortcut` for a desktop shortcut.
 
 From the repository root, after building (or using the existing `dist\PaneShift.exe`):
 
@@ -66,13 +72,13 @@ Your settings and login preference are preserved. If you changed the executable'
 
 ### Uninstall
 
-Run this command from any PowerShell directory.
+Exit PaneShift from the tray. In Windows **Settings → Apps → Installed apps**, find **PaneShift**, choose **Uninstall** and confirm removal. Alternatively, run this command from any PowerShell directory.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\PaneShift\uninstall.ps1"
 ```
 
-You can also run `.\scripts\uninstall.ps1` from the repository or `.\uninstall.ps1` from the extracted ZIP. Uninstall removes the installed files, its Start menu shortcut, and the PaneShift login entry if it points to the installed executable. Other files in the installation folder and portable copies are left alone. Settings remain in `%APPDATA%\PaneShift`; delete that folder manually after exiting PaneShift if you want to remove your preferences too.
+You can also run `.\scripts\uninstall.ps1` from the repository or `.\uninstall.ps1` from the extracted ZIP. Uninstall removes the installed files, Installed apps registration, and Start menu shortcut, desktop shortcut and login entry pointing to the installed executable. Other files in the installation folder and portable copies are left alone. Settings remain in `%APPDATA%\PaneShift`; delete that folder manually after exiting PaneShift if you want to remove your preferences too.
 
 Logs remain in `%LOCALAPPDATA%\PaneShift\logs` after uninstall; you can delete that folder after exiting PaneShift.
 
@@ -135,7 +141,9 @@ The first build downloads and compiles the UI dependencies. The script checks fo
 
 GPUI Kit supplies GPUI, the component library and bundled Lucide icons. The executable includes their license from `src/win/LICENSE-LUCIDE`. `.cargo/config.toml` selects x64 MSVC and static CRT. `build.rs` embeds the multi-resolution PaneShift icon. Direct `cargo build --release --locked` builds use GPUI’s PerMonitorV2, asInvoker manifest. The build script uses the Windows SDK manifest tool to apply `app.manifest` to `dist\PaneShift.exe`, preserving the application identity and long-path support.
 
-Run `.\scripts\package.ps1` in PowerShell 7 after building to create `PaneShift-portable.zip`, `PaneShift-source.zip` and `SHA256SUMS-zips.txt` in `dist`. The portable archive includes `install.ps1`, `uninstall.ps1` and a separate `SHA256SUMS.txt` for the executable. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests. It excludes the project-local toolchain and build cache.
+Run `.\scripts\package.ps1` in PowerShell 7 after building to create `PaneShift-Setup.exe`, `PaneShift-portable.zip`, `PaneShift-source.zip` and `SHA256SUMS-zips.txt` in `dist`. Packaging appends the portable ZIP to the Rust setup executable. Only the packaged installer contains the application. The portable archive includes `install.ps1`, `uninstall.ps1` and a separate `SHA256SUMS.txt` for the executable. The source archive includes `Cargo.lock`, build/install/uninstall scripts and tests. It excludes the project-local toolchain and build cache.
+
+After packaging, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-setup.ps1` on an interactive desktop to test setup using temporary folders and registry keys.
 
 For desktop tests, exit any running PaneShift instance and run `.\scripts\build.ps1` to refresh `dist\PaneShift.exe`. Then run the desktop suite on an interactive Windows desktop.
 
@@ -159,9 +167,11 @@ git tag -a v0.1.0 origin/main -m "PaneShift v0.1.0"
 git push origin v0.1.0
 ```
 
-Pushing a `vMAJOR.MINOR.PATCH` tag triggers publication. The workflow checks both versions, builds and tests PaneShift, verifies the archive checksums and publishes both ZIPs and their checksum file with generated release notes. Use a new version for each release.
+Pushing a `vMAJOR.MINOR.PATCH` tag triggers publication. The workflow checks both versions, builds and tests PaneShift, verifies the checksums and publishes the installer, both ZIPs and their checksum file with generated release notes. Use a new version for each release.
 
 ## Source layout
+
+- `src/bin/setup.rs`, `src/win/setup.rs`: standalone installer entry point, Windows dialogs and payload extraction.
 
 - `src/model.rs`: pure geometry, commands, monitor ordering, undo storage.
 - `src/settings.rs`: shortcut parsing, schema validation, persistence and recovery.
