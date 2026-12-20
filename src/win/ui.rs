@@ -1,6 +1,6 @@
 //! The window and the native controller share the application thread. A wake
 //! carries no pointers or state, so a closed window can safely miss updates.
-use super::app::{self, Registration};
+use super::app::{self, Registration, UpdateState};
 use crate::{
     logging::Logger,
     model::{Command, Rect, placement},
@@ -26,6 +26,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 pub(super) const TITLE: &str = "PaneShift — Settings";
 
 pub(super) struct Snapshot {
+    pub update: UpdateState,
     pub settings: Settings,
     pub statuses: HashMap<Command, Registration>,
     pub recovery: Option<String>,
@@ -34,6 +35,9 @@ pub(super) struct Snapshot {
 }
 
 pub(super) enum Action {
+    CheckUpdate,
+    InstallUpdate,
+    Restart,
     Set(Command, String),
     Defaults,
     Startup,
@@ -270,6 +274,55 @@ impl Preferences {
             )
     }
 
+    fn updates(&self, cx: &Context<Self>) -> impl IntoElement {
+        use UpdateState::*;
+        let (message, label) = match &self.state.update {
+            Idle => ("".into(), "Check for updates"),
+            Checking => ("Checking GitHub…".into(), "Check for updates"),
+            Current => ("Up to date".into(), "Check for updates"),
+            Available(release) => (
+                format!("Version {} available", release.version),
+                "Install update",
+            ),
+            Installing => ("Downloading and verifying…".into(), "Install update"),
+            Installed(version) => (format!("Version {version} installed"), "Restart PaneShift"),
+            Failed(error) => (error.clone(), "Try again"),
+        };
+        let install = matches!(self.state.update, Available(_));
+        let restart = matches!(self.state.update, Installed(_));
+        row()
+            .gap_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .py_2()
+            .text_sm()
+            .child(concat!("PaneShift ", env!("CARGO_PKG_VERSION")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .id("update-status")
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .child(message),
+            )
+            .child(
+                Button::new("update")
+                    .label(label)
+                    .disabled(matches!(self.state.update, Checking | Installing))
+                    .on_click(move |_, _, _| {
+                        app::perform(if restart {
+                            Action::Restart
+                        } else if install {
+                            Action::InstallUpdate
+                        } else {
+                            Action::CheckUpdate
+                        });
+                    }),
+            )
+    }
+
     fn shortcuts(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -416,13 +469,14 @@ impl Preferences {
                     .flex_none()
                     .border_t_1()
                     .border_color(theme.border)
-                    .py_3()
+                    .pt_2()
                     .text_sm()
                     .id("status")
                     .role(Role::Status)
                     .aria_label(self.state.status.clone())
                     .child(self.state.status.clone()),
             )
+            .child(self.updates(cx))
     }
 
     fn command(&self, index: usize, cmd: Command, cx: &Context<Self>) -> impl IntoElement {

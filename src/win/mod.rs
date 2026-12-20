@@ -7,9 +7,11 @@ mod logs;
 #[cfg(test)]
 mod smoke;
 mod ui;
+mod update;
 mod windows;
 pub(crate) use app::run;
 use std::{os::windows::ffi::OsStrExt, path::Path};
+pub(crate) use update::cli as update_cli;
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, UI::WindowsAndMessaging::*};
 pub(super) fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()

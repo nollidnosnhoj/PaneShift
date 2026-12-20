@@ -1,5 +1,12 @@
 # Validation record
 
+## On-demand updates (2026-12-19)
+
+- `scripts/build.ps1` passed formatting, Clippy, 21 unit/headless tests and the release build. Updater tests cover stable version ordering, malformed tags, missing assets and digests, SHA-256 mismatch, ZIP entry selection, size limits, invalid executable headers, locked targets, backup replacement and staging cleanup.
+- All three interactive desktop tests passed on one monitor, including discovery of **Check for updates** via Windows UI Automation. The regular test suite makes no update requests.
+- Live GitHub check: the release build reported `0.1.0` as current for both `update --check` and `update`. An invalid option returned exit code 1. A separate test build versioned `0.0.1` reported `0.1.0` available and installed the published portable executable via CLI. In another isolated copy, UI Automation invoked **Check for updates**, **Install update** and **Restart PaneShift**. The installed executable matched the CLI result, and the isolated session log showed the new process starting at `0.1.0`. The installed user copy was relaunched after testing.
+- Unverified: interrupted power during replacement, proxy-specific network behavior, and manual rollback. The digest comes from the same GitHub release as the archive; this verifies integrity and relies on GitHub and the publisher for authenticity.
+
 ## GPUI Settings and tray icon (2026-12-16)
 
 Tested the x64 distribution on Windows 11 Home build 26300 with one connected monitor. The older Win32 control results below are historical.

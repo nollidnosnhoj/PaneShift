@@ -35,8 +35,8 @@ if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) {
     }
 }
 
-# Delete only files installed by install.ps1. Never recursively delete this folder.
-foreach ($fileName in @('PaneShift.exe', 'README.md', 'uninstall.ps1')) {
+# Include the in-app updater's backup. Never recursively delete this folder.
+foreach ($fileName in @('PaneShift.exe', 'PaneShift.exe.previous', 'README.md', 'uninstall.ps1')) {
     $installedFile = Join-Path $installDirectory $fileName
     if (Test-Path -LiteralPath $installedFile -PathType Leaf) {
         Remove-Item -LiteralPath $installedFile -Force
