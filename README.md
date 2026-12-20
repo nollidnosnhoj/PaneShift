@@ -23,7 +23,7 @@ Left-click the blue three-pane tray icon to open Settings. Right-click it for **
 
 ## Install and uninstall
 
-Installation is optional; you can keep running the portable executable directly. The scripts work in Windows PowerShell 5.1 or PowerShell 7 and install for the current user without administrator rights. Exit PaneShift using its tray menu before installing, updating, or uninstalling.
+Installation is optional; you can keep running the portable executable directly. The scripts work in Windows PowerShell 5.1 or PowerShell 7 and install for the current user without administrator rights. Exit PaneShift using its tray menu before running the install or uninstall script.
 
 From the repository root, after building (or using the existing `dist\PaneShift.exe`):
 
@@ -39,7 +39,24 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 The installer copies the executable, README, and uninstaller to `%LOCALAPPDATA%\Programs\PaneShift` and creates a **PaneShift** Start menu shortcut. Launch it from the Start menu. Installation does not enable startup or launch the app automatically. `-ExecutionPolicy Bypass` applies only to that PowerShell process.
 
-### Rebuild or update
+### Update from GitHub
+
+If your copy lacks **Check for updates** (including the published `v0.1.0`), use the [manual update steps](#rebuild-or-update-manually) once to get a build with the updater.
+
+In **Settings**, choose **Check for updates**. If a newer stable release is available, choose **Install update**, then **Restart PaneShift**. You can close Settings while the download runs and reopen it from the tray.
+
+Or run these commands from the folder containing the copy you want to update. For a Start menu installation, that folder is `$env:LOCALAPPDATA\Programs\PaneShift`.
+
+```powershell
+.\PaneShift.exe update --check | Out-Host  # Check only
+.\PaneShift.exe update | Out-Host          # Install if newer
+```
+
+`PaneShift.exe update` leaves any running instance active. Exit it from the tray and relaunch to use the new version. Piping to `Out-Host` makes PowerShell wait for this GUI executable. `$LASTEXITCODE` is 0 on success (including already up to date) and 1 on failure.
+
+Checks run only on request. PaneShift uses GitHub's latest stable release, verifies the portable ZIP against GitHub's SHA-256 asset digest, and replaces only the executable in its current folder. The folder must be writable. Settings, login registration, scripts and documentation stay in place. The updater reserves `PaneShift.exe.previous` for the last executable. To roll back, exit PaneShift and rename the backup to `PaneShift.exe` after moving the newer executable aside.
+
+### Rebuild or update manually
 
 1. Right-click the tray icon and choose **Exit** to release the running executable.
 2. For a source build, run `.\scripts\build.ps1` again from the repository root. For a downloaded release, extract the new portable ZIP.
@@ -152,12 +169,13 @@ Pushing a `vMAJOR.MINOR.PATCH` tag triggers publication. The workflow checks bot
 - `src/win/windows.rs`: eligibility, DWM borders/DPI, placement, window identity and undo.
 - `src/win/app.rs`: message loop, singleton, hotkeys, tray, settings actions, startup registry entry.
 - `src/win/ui.rs`: GPUI Kit window, shortcut editor, placement previews and live log viewer.
+- `src/win/update.rs`: GitHub release checks, archive verification, executable replacement and update CLI.
 - `src/win/paneshift.rc` and `paneshift.ico`: shared executable, window and tray icon.
 - `src/win/keyboard.rs`: dedicated keyboard-hook thread, registered-chord matching and repeat suppression.
 - `src/win/logs.rs`: native timestamps, log notifications and opening the log folder.
 - `src/win/smoke.rs`: opt-in desktop acceptance and measurement harness.
 - `src/bin/native_probe.rs`: standalone native test window.
 
-Quiet startup uses `GetMessageW`, `RegisterHotKey(MOD_NOREPEAT)`, and a low-level keyboard hook. The first request for Settings initializes GPUI on the same application thread. GPUI then pumps Win32 messages until Exit. Closing Settings releases the window and keeps the tray, registered shortcuts and session logs active. The hook only posts commands. Placement runs on the application thread without polling. PaneShift has no telemetry, automatic updates, automatic tiling, or network functionality. All raw Win32 operations are isolated under `src/win` apart from the standalone native probe.
+Quiet startup uses `GetMessageW`, `RegisterHotKey(MOD_NOREPEAT)`, and a low-level keyboard hook. The first request for Settings initializes GPUI on the same application thread. GPUI then pumps Win32 messages until Exit. Closing Settings releases the window and keeps the tray, registered shortcuts and session logs active. The hook only posts commands. Placement runs on the application thread without polling. PaneShift has no telemetry, automatic updates or automatic tiling. Network requests are limited to user-initiated updates. All raw Win32 operations are isolated under `src/win` apart from the standalone native probe.
 
 Implementation references: Microsoft's [windows-rs bindings](https://github.com/microsoft/windows-rs), [WINDOWPLACEMENT coordinate rules](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement), [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey), and [LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc).

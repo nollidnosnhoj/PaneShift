@@ -1,7 +1,7 @@
 use super::{
     error,
     keyboard::{self, KeyboardHook},
-    logs, wide,
+    logs, update, wide,
     windows::Manager,
 };
 use crate::{
@@ -53,6 +53,9 @@ impl std::fmt::Display for Registration {
 }
 
 struct App {
+    update: Arc<Mutex<UpdateState>>,
+    shutting_down: Arc<Mutex<bool>>,
+    restart: bool,
     logger: Rc<RefCell<Logger>>,
     ui_wake: async_channel::Sender<()>,
     open_requested: bool,
@@ -67,6 +70,55 @@ struct App {
     keyboard: Option<KeyboardHook>,
     taskbar_created: u32,
     status: String,
+}
+
+#[derive(Clone)]
+pub(super) enum UpdateState {
+    Idle,
+    Checking,
+    Current,
+    Available(update::Update),
+    Installing,
+    Installed(String),
+    Failed(String),
+}
+
+impl App {
+    fn start_update(&self, install: bool) {
+        use UpdateState::*;
+        let mut state = self.update.lock().unwrap();
+        let release = match (&*state, install) {
+            (Available(release), true) => Some(release.clone()),
+            (Idle | Current | Failed(_), false) => None,
+            _ => return,
+        };
+        *state = if install { Installing } else { Checking };
+        let result = self.update.clone();
+        let shutting_down = self.shutting_down.clone();
+        let wake = self.ui_wake.clone();
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let next = match release {
+                    Some(release) => release.download().and_then(|bytes| {
+                        // Only the final disk operation needs to finish before exit.
+                        let closing = shutting_down.lock().unwrap();
+                        if *closing {
+                            return Ok(Idle);
+                        }
+                        update::install(&bytes)?;
+                        Ok(Installed(release.version.to_string()))
+                    }),
+                    None => update::check().map(|u| u.map_or(Current, Available)),
+                };
+                *result.lock().unwrap() = next.unwrap_or_else(Failed);
+                let _ = wake.try_send(());
+            })
+            .is_err()
+        {
+            *state = Failed("Could not start the update worker.".into());
+        }
+        self.wake_ui();
+    }
 }
 unsafe fn startup_state() -> Result<bool, String> {
     let mut key = null_mut();
@@ -431,6 +483,7 @@ pub(super) fn snapshot() -> super::ui::Snapshot {
     APP.with_borrow(|state| {
         let app = state.as_ref().unwrap();
         super::ui::Snapshot {
+            update: app.update.lock().unwrap().clone(),
             settings: app.config.clone(),
             statuses: app.statuses.clone(),
             recovery: app.recovery.clone(),
@@ -449,6 +502,17 @@ pub(super) fn perform(action: super::ui::Action) -> bool {
             Action::Folder | Action::OpenFailed | Action::Startup
         );
         let (name, result) = match action {
+            Action::CheckUpdate | Action::InstallUpdate => {
+                app.start_update(matches!(action, Action::InstallUpdate));
+                return true;
+            }
+            Action::Restart => {
+                if matches!(*app.update.lock().unwrap(), UpdateState::Installed(_)) {
+                    app.restart = true;
+                    PostQuitMessage(0);
+                }
+                return true;
+            }
             Action::Set(command, value) => ("Set shortcut", app.apply(command, &value)),
             Action::Defaults => ("Restore defaults", app.defaults()),
             Action::Startup => ("Start at login update", app.toggle_startup()),
@@ -679,13 +743,19 @@ pub(crate) fn run() -> Result<(), String> {
             .record(Level::Info, Category::Lifecycle, "PaneShift shutting down");
         logger.borrow_mut().shutdown();
         CloseHandle(mutex);
-        result
+        if result? {
+            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                .arg("--settings")
+                .spawn()
+                .map_err(|e| format!("Updated. Please reopen PaneShift manually: {e}"))?;
+        }
+        Ok(())
     }
 }
 unsafe fn run_instance(
     logger: Rc<RefCell<Logger>>,
     notify_window: &Mutex<usize>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let path = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA is unavailable")?)
         .join("PaneShift/settings.json");
     let instance = GetModuleHandleW(null());
@@ -743,6 +813,9 @@ unsafe fn run_instance(
     };
     let (ui_wake, events) = async_channel::bounded(1);
     let mut app = App {
+        update: Arc::new(Mutex::new(UpdateState::Idle)),
+        shutting_down: Arc::new(Mutex::new(false)),
+        restart: false,
         logger,
         ui_wake,
         open_requested: false,
@@ -803,6 +876,7 @@ unsafe fn run_instance(
         }
     };
     let mut app = APP.with(|cell| cell.borrow_mut().take()).unwrap();
+    *app.shutting_down.lock().unwrap() = true;
     *notify_window.lock().unwrap() = 0;
     drop(app.keyboard.take());
     for (i, cmd) in Command::ALL.iter().enumerate() {
@@ -812,5 +886,5 @@ unsafe fn run_instance(
     }
     Shell_NotifyIconW(NIM_DELETE, &app.icon_data());
     DestroyWindow(hwnd);
-    result
+    result.map(|()| app.restart)
 }

@@ -237,6 +237,7 @@ fn release_smoke_and_measurements() {
         assert!(second.wait().unwrap().success());
         let settings_hwnd = settings_window(child.0.id());
         let ui = Controls::connect(settings_hwnd);
+        ui.find("Check for updates");
         ui.invoke("Logs");
         let log_view = ui.history();
         // AccessKit exposes a value pattern for read-only text. Try an edit
